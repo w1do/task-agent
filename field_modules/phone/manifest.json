@@ -1,0 +1,17 @@
+{
+  "name": "phone",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Телефон",
+  "description": "Номер телефона с нормализацией к формату +<цифры>",
+  "input_component": "PhoneField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "default_country_code": { "type": "string", "pattern": "^[0-9]{1,3}$" }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["string", "null"] },
+  "migrations": []
+}

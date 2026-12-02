@@ -1,0 +1,31 @@
+{
+  "name": "status",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Статус",
+  "description": "Значение из фиксированного списка вариантов сделки",
+  "input_component": "StatusSelect",
+  "config_schema": {
+    "type": "object",
+    "required": ["options"],
+    "properties": {
+      "options": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["value"],
+          "properties": {
+            "value": { "type": "string" },
+            "label": { "type": "string" },
+            "color": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["string", "null"] },
+  "migrations": []
+}

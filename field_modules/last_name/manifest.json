@@ -1,0 +1,17 @@
+{
+  "name": "last_name",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Фамилия",
+  "description": "Фамилия контакта или клиента",
+  "input_component": "TextField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "max_length": { "type": "integer", "minimum": 1 }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["string", "null"] },
+  "migrations": []
+}

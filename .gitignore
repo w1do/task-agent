@@ -1,0 +1,29 @@
+# Секреты и локальные артефакты
+.env
+.env.*
+!.env.example
+
+# Сборки и зависимости
+dist/
+node_modules/
+.venv/
+__pycache__/
+*.egg-info/
+
+# Кэши и отчёты тестов/линтеров
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Локальные базы данных
+*.db
+*.db-journal
+*.sqlite3
+
+# Логи и файлы IDE/ОС
+*.log
+.DS_Store
+.idea/
+.vscode/

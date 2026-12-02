@@ -1,0 +1,17 @@
+{
+  "name": "requisites",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Реквизиты",
+  "description": "ИНН, КПП, ОГРН, банк, БИК и расчётный счёт",
+  "input_component": "RequisitesField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "org_type": { "type": "string", "enum": ["legal", "ip"] }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["object", "null"] },
+  "migrations": []
+}

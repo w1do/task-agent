@@ -1,0 +1,18 @@
+{
+  "name": "text",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Текст",
+  "description": "Произвольное строковое значение",
+  "input_component": "TextField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "multiline": { "type": "boolean" },
+      "max_length": { "type": "integer", "minimum": 1 }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["string", "null"] },
+  "migrations": []
+}

@@ -1,0 +1,27 @@
+{
+  "name": "number",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Число",
+  "description": "Числовое значение с приведением из строки",
+  "input_component": "NumberField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "integer": { "type": "boolean" },
+      "min": { "type": "number" },
+      "max": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": { "type": ["number", "string", "null"] },
+  "migrations": [
+    {
+      "handler": "migrate_from_text",
+      "from_module": "text",
+      "from_version": "*",
+      "to_version": "*",
+      "description": "Числовое значение из текста"
+    }
+  ]
+}
