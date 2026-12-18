@@ -1,48 +1,74 @@
 import type { Field } from '@/api'
 import { Badge } from '@/components/ui/badge'
+import { formatMoneyValue } from '@/fields/money'
+import { fieldOptions } from '@/fields/options'
+import { statusColorClass } from '@/fields/status'
+import { useI18n } from '@/i18n'
+import { formatNumber } from '@/i18n/format'
 import { formatValue } from '@/lib/format'
 
-const STATUS_COLORS: Record<string, string> = {
-  blue: 'bg-blue-100 text-blue-800',
-  green: 'bg-emerald-100 text-emerald-800',
-  amber: 'bg-amber-100 text-amber-900',
-  red: 'bg-red-100 text-red-800',
-  gray: 'bg-slate-100 text-slate-700',
-  purple: 'bg-purple-100 text-purple-800',
-}
-
-interface StatusOption {
-  value: string
-  label?: string
-  color?: string
-}
-
-function statusOptions(field: Field): StatusOption[] {
-  const raw = field.config.options
-  if (!Array.isArray(raw)) return []
-  return raw.flatMap((item) => {
-    if (!item || typeof item !== 'object') return []
-    const option = item as Record<string, unknown>
-    if (typeof option.value !== 'string') return []
-    return [
-      {
-        value: option.value,
-        label: typeof option.label === 'string' ? option.label : undefined,
-        color: typeof option.color === 'string' ? option.color : undefined,
-      },
-    ]
-  })
-}
-
-export function FieldValue({ field, value }: { field: Field; value: unknown }) {
-  if (value === null || value === undefined || value === '') {
-    return <span className="text-muted-foreground">—</span>
+function listCell(field: Field): string | null {
+  const raw = field.ui_schema?.list_cell
+  if (typeof raw === 'string' && raw.length > 0) {
+    return raw
   }
-  if (field.type === 'status' && typeof value === 'string') {
-    const option = statusOptions(field).find((item) => item.value === value)
-    const colorClass = option?.color ? (STATUS_COLORS[option.color] ?? STATUS_COLORS.gray) : ''
+  if (raw && typeof raw === 'object') {
+    const record = raw as Record<string, unknown>
+    const widget = record.widget ?? record.type
+    return typeof widget === 'string' ? widget : null
+  }
+  return null
+}
+
+function expandedLabel(expanded: unknown): string | null {
+  if (!expanded || typeof expanded !== 'object') {
+    return null
+  }
+  const record = expanded as Record<string, unknown>
+  const data = record.data
+  if (data && typeof data === 'object') {
+    const values = Object.values(data as Record<string, unknown>).filter(
+      (item) => typeof item === 'string' || typeof item === 'number',
+    )
+    if (values.length > 0) {
+      return String(values[0])
+    }
+  }
+  return typeof record.id === 'number' ? `#${record.id}` : null
+}
+
+function refText(value: unknown, expanded?: unknown): string {
+  if (Array.isArray(value)) {
+    const expandedList = Array.isArray(expanded) ? expanded : []
+    return value
+      .map((item, index) => {
+        const label = expandedLabel(expandedList[index])
+        return label ?? (typeof item === 'number' ? `#${item}` : String(item))
+      })
+      .join(', ')
+  }
+  return expandedLabel(expanded) ?? (typeof value === 'number' ? `#${value}` : String(value))
+}
+
+export function FieldValue({
+  field,
+  value,
+  expanded,
+}: {
+  field: Field
+  value: unknown
+  expanded?: unknown
+}) {
+  const { t, locale } = useI18n()
+  if (value === null || value === undefined || value === '') {
+    return <span className="text-muted-foreground">{t.common.none}</span>
+  }
+  const cell = listCell(field)
+  const widget = field.ui_schema?.widget
+  if ((cell === 'status' || (!cell && field.type === 'status')) && typeof value === 'string') {
+    const option = fieldOptions(field).find((item) => item.value === value)
     return (
-      <Badge variant="outline" className={colorClass || undefined}>
+      <Badge variant="outline" className={statusColorClass(option?.color)}>
         {option?.label ?? value}
       </Badge>
     )
@@ -56,11 +82,24 @@ export function FieldValue({ field, value }: { field: Field; value: unknown }) {
       return <span className="text-xs">{parts.join(', ')}</span>
     }
   }
+  if (cell === 'ref' || cell === 'ref_many') {
+    return <span>{refText(value, expanded)}</span>
+  }
+  if (widget === 'money' || field.type === 'money') {
+    const currency =
+      typeof field.ui_schema?.props?.currency === 'string'
+        ? field.ui_schema.props.currency
+        : 'RUB'
+    return <span className="tabular-nums">{formatMoneyValue(value, currency, locale)}</span>
+  }
   if (typeof value === 'number') {
-    return <span className="tabular-nums">{value.toLocaleString('ru-RU')}</span>
+    if (cell === 'number' || widget === 'number') {
+      return <span className="tabular-nums">{formatNumber(value, locale)}</span>
+    }
+    return <span className="tabular-nums">{formatNumber(value, locale)}</span>
   }
   if (typeof value === 'boolean') {
-    return <span>{value ? 'да' : 'нет'}</span>
+    return <span>{value ? t.common.yes : t.common.no}</span>
   }
   return <span>{formatValue(value)}</span>
 }

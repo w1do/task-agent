@@ -1,5 +1,3 @@
-"""Server version and the range of compatible core versions."""
-
 from __future__ import annotations
 
 import re
@@ -12,7 +10,6 @@ _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|=)?\s*(\d+(?:\.\d+){0,2})$")
 
 
 def parse_version(value: str) -> tuple[int, int, int] | None:
-    """Parse ``MAJOR[.MINOR[.PATCH]]`` into a comparable tuple; ``None`` if invalid."""
     match = _VERSION_RE.match(value.strip())
     if match is None:
         return None
@@ -21,7 +18,6 @@ def parse_version(value: str) -> tuple[int, int, int] | None:
 
 
 def matches(version: str, spec: str = SUPPORTED_CORE) -> bool:
-    """True when ``version`` satisfies a comma-separated spec such as ``>=0.1.0,<0.2.0``."""
     parsed = parse_version(version)
     if parsed is None:
         return False

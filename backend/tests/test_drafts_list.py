@@ -1,5 +1,3 @@
-"""Draft listing: totals must reflect every matching row, not only the page."""
-
 from __future__ import annotations
 
 from helpers import agent_headers, apply_draft, create_draft

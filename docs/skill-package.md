@@ -2,7 +2,7 @@
 
 Skill-пакет — набор файлов для стороннего агента (Claude Code, Codex или произвольный каталог), описывающий текущий MCP-сервер: инструменты, модули полей, способ подключения и версии. Пакет собирается из живых метаданных ядра и сервера (`mcp_server/crm_mcp/skill/build.py`), поэтому отражает текущее поведение, а не ручное описание.
 
-Команды доступны через `crm-mcp skill` (точка входа пакета `crm-mcp`, `mcp_server/crm_mcp/cli.py`). Все команды требуют запущенного ядра и заданного `CRM_MCP_API_KEY` (см. [mcp-tools.md](mcp-tools.md#переменные-окружения)).
+Команды доступны через `crm-mcp skill` (точка входа пакета `crm-mcp`, `mcp_server/crm_mcp/cli.py`). Все команды требуют заданного `CRM_MCP_API_KEY` и доступа к метаданным ядра: в режиме `CRM_MCP_MODE=http` (по умолчанию) — запущенного ядра по `CRM_CORE_URL`, в режиме `CRM_MCP_MODE=embedded` — сервисов `crm_core` в процессе с настроенной базой (см. [mcp-tools.md](mcp-tools.md#переменные-окружения)).
 
 ```bash
 cd mcp_server
@@ -10,6 +10,15 @@ uv run crm-mcp skill build                       # сборка в <CRM_SKILL_DI
 uv run crm-mcp skill install --agent claude-code # установка (сборка выполняется внутри)
 uv run crm-mcp skill check                       # проверка совместимости
 ```
+
+### Режимы сервисного слоя
+
+| Переменная | По умолчанию | Поведение |
+|---|---|---|
+| `CRM_MCP_MODE` | `http` | `http` — MCP-сервер ходит в ядро по HTTP через `core_client.py`; `embedded` — вызывает сервисы `crm_core` в процессе с сессией и `Principal` ключа агента |
+| `CRM_MCP_DISABLED_MODULES` | пусто | выключенные модули инструментов через запятую; инструменты скрыты из `tools/list` и `capabilities` с причиной `module_disabled` |
+
+Обе реализации следуют одному интерфейсу `CrmService`; сборка skill-пакета, `list-tools` и `skill check` работают в обоих режимах. `SKILL.md` и `reference/tools.md` перечисляют доступные инструменты и коды ошибок (`forbidden_scope`, `CONFIRMATION_REQUIRED`, `IDEMPOTENCY_CONFLICT`, `MODULE_DISABLED`, `CONFIG_ERROR`, `CORE_UNAVAILABLE`, `VERSION_MISMATCH`); полная документация инструментов — [MCP.md](../MCP.md).
 
 ## Состав пакета
 
@@ -47,8 +56,8 @@ uv run crm-mcp skill check                       # проверка совмес
 - `skill_version` — версия сервера (`SERVER_VERSION`, сейчас `0.1.0`);
 - `core_version` — версия ядра из `GET /api/meta` на момент сборки;
 - `supported_core` — диапазон поддерживаемых версий ядра;
-- `mcp` — имя сервера, транспорт `streamable-http`, URL эндпоинта, заголовок `X-CRM-Agent-Key` и имя переменной `CRM_MCP_API_KEY` (сам ключ в пакет не попадает);
-- `tools` — имя, описание и `input_schema` каждого MCP-инструмента;
+- `mcp` — имя сервера, транспорт `streamable-http`, URL эндпоинта, заголовок `X-CRM-Agent-Key` и имя переменной `CRM_MCP_API_KEY` (сам ключ в пакет не попадает); ключ — scoped-ключ агента, его права (`scopes`) возвращает инструмент `whoami()`; вне scope — ошибка `forbidden_scope`;
+- `tools` — имя, описание и `input_schema` каждого MCP-инструмента (включая `whoami`, `trust_module`; у `rescan_modules`/`register_module`/`trust_module` есть `confirm`);
 - `field_modules` — имя, версия, статус и `input_component` модулей из `GET /api/modules`;
 - `built_at` — время сборки;
 - `content_hash` — sha256 по путям и содержимому файлов пакета, без `built_at`.

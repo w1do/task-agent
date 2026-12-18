@@ -1,5 +1,3 @@
-"""Incoming client authentication, the public health endpoint and startup validation."""
-
 from __future__ import annotations
 
 import os
@@ -105,7 +103,6 @@ async def test_tools_work_for_valid_key(stack):
             headers={"X-CRM-Agent-Key": AGENT_KEY, "Accept": "application/json, text/event-stream"},
         )
     assert response.status_code == 200
-    # The in-memory session authorised with the same key still reaches the core.
     listing = await stack.call("list_collections")
     assert listing["items"] == []
 

@@ -1,5 +1,3 @@
-"""Tool, resource and prompt catalog exposed to MCP clients."""
-
 from __future__ import annotations
 
 import json
@@ -9,37 +7,44 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 EXPECTED_TOOLS = {
-    # collections and fields
     "list_collections",
     "get_collection_schema",
     "create_collection",
     "update_collection",
+    "rename_collection",
     "delete_collection",
     "add_field",
     "update_field",
+    "rename_field",
     "remove_field",
-    # records
     "list_records",
     "get_record",
     "create_record",
     "update_record",
     "delete_record",
+    "list_trash",
+    "restore_record",
+    "purge_record",
+    "record_versions",
+    "rollback_record_version",
     "search_records",
-    # views, menu and navigation
     "set_view",
+    "list_views",
+    "get_view",
+    "create_view",
+    "update_view",
+    "delete_view",
     "get_navigation",
     "upsert_menu_item",
     "delete_menu_item",
-    # users and permissions
     "list_users",
     "create_user",
     "grant_access",
     "revoke_access",
-    # field modules
     "list_modules",
     "rescan_modules",
     "register_module",
-    # drafts
+    "trust_module",
     "create_draft",
     "list_drafts",
     "get_draft",
@@ -48,15 +53,17 @@ EXPECTED_TOOLS = {
     "apply_draft",
     "reject_draft",
     "generate_schema_from_text",
-    # audit, settings, versions and rollback
     "get_audit_log",
     "get_settings",
     "set_auto_mode",
     "list_versions",
     "rollback_collection",
-    # skill package
+    "backup_create",
+    "backup_list",
+    "backup_verify",
+    "backup_restore",
     "check_skill_compatibility",
-    # project navigation
+    "whoami",
     "describe_project",
     "search_docs",
     "get_catalog",

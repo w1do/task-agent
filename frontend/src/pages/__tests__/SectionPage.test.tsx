@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RecordItem, Section } from '@/api'
@@ -50,6 +50,25 @@ vi.mock('@/api/hooks', () => ({
     error: null,
     isLoading: false,
   }),
+  useInfiniteRecords: () => ({
+    data: { pages: [{ items: [RECORD], total: 1, limit: 50, offset: 0, next_cursor: null }] },
+    error: null,
+    isLoading: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+  }),
+}))
+
+vi.mock('@/views/data', () => ({
+  listViews: vi.fn().mockResolvedValue({ items: [], total: 0, limit: 0, offset: 0 }),
+  createView: vi.fn(),
+  updateView: vi.fn(),
+  deleteView: vi.fn(),
+  setDefaultView: vi.fn(),
+  fetchBoard: vi.fn(),
+  moveRecord: vi.fn(),
+  fetchCalendarRecords: vi.fn(),
 }))
 
 vi.mock('@/auth/AuthProvider', () => ({
@@ -69,7 +88,7 @@ describe('SectionPage write permissions', () => {
     navigationState.canWrite = false
     await renderWithRouter(<SectionPage slug="deals" />, '/c/deals')
 
-    expect(await screen.findByText('Сделка')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('Сделка')).toBeInTheDocument())
     expect(screen.getByText('только чтение')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Создать запись' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Изменить' })).not.toBeInTheDocument()
@@ -80,8 +99,10 @@ describe('SectionPage write permissions', () => {
     await renderWithRouter(<SectionPage slug="deals" />, '/c/deals')
 
     expect(await screen.findByRole('button', { name: 'Создать запись' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Изменить' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Удалить' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Изменить' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Удалить' })).toBeInTheDocument()
+    })
     expect(screen.queryByText('только чтение')).not.toBeInTheDocument()
   })
 })

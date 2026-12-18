@@ -1,5 +1,3 @@
-"""Semver compatibility rules for skill packages against the MCP server and the core."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,7 +17,6 @@ EXIT_CORE_UNAVAILABLE = 4
 
 
 def same_major_or_minor(version: str, reference: str) -> bool:
-    """Совместимо, если совпадает major, а при major ``0`` — ещё и minor."""
     parsed = parse_version(version)
     other = parse_version(reference)
     if parsed is None or other is None:
@@ -32,8 +29,6 @@ def same_major_or_minor(version: str, reference: str) -> bool:
 
 
 class SkillError(Exception):
-    """Failure of a skill command carrying a machine-readable code and an exit code."""
-
     code = "SKILL_ERROR"
     exit_code = EXIT_ERROR
 
@@ -63,8 +58,6 @@ class CoreUnavailable(SkillError):
 
 @dataclass(frozen=True)
 class CompatibilityReport:
-    """Result of comparing a skill package with the running server and its core."""
-
     skill_version: str
     server_version: str
     core_version: str
@@ -108,7 +101,6 @@ def evaluate(
     server_version: str = SERVER_VERSION,
     supported_core: str = SUPPORTED_CORE,
 ) -> CompatibilityReport:
-    """Compare package versions with the live server and core versions."""
     skill_compatible = same_major_or_minor(skill_version, server_version)
     core_compatible = same_major_or_minor(core_version, live_core_version) and matches(
         live_core_version,

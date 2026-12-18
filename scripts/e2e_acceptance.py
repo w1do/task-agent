@@ -13,9 +13,11 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -25,6 +27,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,6 +44,7 @@ DIST_DIR = REPO_ROOT / "dist"
 
 CORE_PORT = 8011
 MCP_PORT = 8866
+NARROW_MCP_PORT = 8867
 CORE_URL = f"http://127.0.0.1:{CORE_PORT}"
 MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"
 MCP_HEALTH_URL = f"http://127.0.0.1:{MCP_PORT}/health"
@@ -257,8 +261,8 @@ def auth_headers(token: str) -> dict[str, str]:
 class Agent:
     """MCP-клиент SDK поверх streamable HTTP с ключом агента."""
 
-    def __init__(self, url: str = MCP_URL, key: str = AGENT_KEY) -> None:
-        self.url = url
+    def __init__(self, url: str | None = None, key: str = AGENT_KEY) -> None:
+        self.url = url or MCP_URL
         self.key = key
         self._stack: contextlib.AsyncExitStack | None = None
         self._session: ClientSession | None = None
@@ -430,8 +434,16 @@ def step_3(ctx: Context) -> None:
 
 async def _add_email_test_module(ctx: Context) -> None:
     async with Agent() as agent:
-        rescanned = await agent.call("rescan_modules")
+        rescanned = await agent.call("rescan_modules", {"confirm": True})
         check(rescanned, "rescan_modules не вернул результат")
+        trusted = await agent.call(
+            "trust_module",
+            {"name": NEW_MODULE, "confirm": True},
+        )
+        check(
+            trusted.get("status") == "active",
+            f"модуль {NEW_MODULE} не активирован после trust_module: {trusted}",
+        )
         modules = await agent.call("list_modules")
         names = {module["name"] for module in modules["modules"]}
         check(NEW_MODULE in names, f"модуль {NEW_MODULE} нет в list_modules: {sorted(names)}")
@@ -661,6 +673,82 @@ def step_8(ctx: Context) -> None:
     )
 
 
+def _load_scenario_module() -> Any:
+    tests_dir = str(REPO_ROOT / "mcp_server" / "tests")
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+    return importlib.import_module("autoservice_scenario")
+
+
+@contextlib.asynccontextmanager
+async def _open_scoped_agent(ctx: Context, key: str) -> AsyncIterator[Agent]:
+    port = NARROW_MCP_PORT
+    env = {
+        **ctx.env,
+        "CRM_MCP_API_KEY": key,
+        "CRM_MCP_PORT": str(port),
+        "CRM_SKILL_AUTOBUILD": "0",
+    }
+    process = Process(
+        "mcp-narrow",
+        [sys.executable, "-m", "crm_mcp", "serve"],
+        env,
+        MCP_DIR,
+        ctx.workdir / "mcp-narrow.log",
+    )
+    process.start()
+    try:
+        health = wait_http(f"http://127.0.0.1:{port}/health")
+        check(
+            health.status_code == 200,
+            f"MCP с узким ключом: /health HTTP {health.status_code}: {health.text[:200]}",
+        )
+        async with Agent(url=f"http://127.0.0.1:{port}/mcp", key=key) as agent:
+            yield agent
+    finally:
+        process.stop()
+
+
+async def _run_autoservice(ctx: Context, scenario: Any) -> dict[str, Any]:
+    async with Agent() as agent:
+        async def create_scoped_key(name: str, scopes: list[str]) -> str:
+            response = httpx.post(
+                f"{CORE_URL}/api/keys",
+                json={"name": name, "scopes": scopes},
+                headers=auth_headers(ctx.jwt or ""),
+                timeout=15.0,
+            )
+            check(
+                response.status_code == 201,
+                f"выпуск ключа {name}: HTTP {response.status_code}: {response.text[:200]}",
+            )
+            key = response.json().get("key")
+            check(isinstance(key, str) and key, f"в ответе /api/keys нет ключа: {response.text[:200]}")
+            return key
+
+        def open_scoped_client(key: str) -> Any:
+            return _open_scoped_agent(ctx, key)
+
+        return await scenario.run_autoservice_scenario(
+            agent,
+            create_scoped_key=create_scoped_key,
+            open_scoped_client=open_scoped_client,
+        )
+
+
+def step_9(ctx: Context) -> None:
+    check(ctx.mcp_ready and ctx.jwt is not None, "шаг 1 не выполнен: нет ядра, JWT или MCP")
+    scenario = _load_scenario_module()
+    try:
+        summary = asyncio.run(_run_autoservice(ctx, scenario))
+    except scenario.ScenarioError as exc:
+        raise CheckError(str(exc)) from exc
+    check(
+        summary.get("funnel_total") == {"count": 3, "amount_minor": 6000000},
+        f"итог воронки «Ремонт»: {summary.get('funnel_total')}",
+    )
+
+
 STEPS: tuple[tuple[str, str, Any], ...] = (
     ("1", "8.1 crm init, логин супер-админа, старт MCP без ключа и с ключом", step_1),
     ("2", "8.6 /mcp без ключа и с неверным ключом → 401", step_2),
@@ -672,8 +760,42 @@ STEPS: tuple[tuple[str, str, Any], ...] = (
     ("8", "8.9 несовместимая версия пакета → exit 3", step_8),
 )
 
+AUTOSERVICE_STEP: tuple[str, str, Any] = (
+    "9",
+    "8.5 сценарий «CRM для автосервиса» через MCP",
+    step_9,
+)
 
-def main() -> int:
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="E2E-приёмка ЦРМ (OpenSpec 8.1–8.9)")
+    parser.add_argument(
+        "--scenario",
+        choices=("all", "acceptance", "autoservice"),
+        default="all",
+        help="all — шаги 1–8 и сценарий автосервиса, acceptance — шаги 1–8, autoservice — шаг 1 и сценарий",
+    )
+    parser.add_argument("--core-port", type=int, default=CORE_PORT, help="порт ядра")
+    parser.add_argument("--mcp-port", type=int, default=MCP_PORT, help="порт MCP-сервера")
+    parser.add_argument("--narrow-port", type=int, default=NARROW_MCP_PORT, help="порт MCP с узким ключом")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global CORE_PORT, MCP_PORT, NARROW_MCP_PORT, CORE_URL, MCP_URL, MCP_HEALTH_URL
+    args = parse_args(argv)
+    CORE_PORT = args.core_port
+    MCP_PORT = args.mcp_port
+    NARROW_MCP_PORT = args.narrow_port
+    CORE_URL = f"http://127.0.0.1:{CORE_PORT}"
+    MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"
+    MCP_HEALTH_URL = f"http://127.0.0.1:{MCP_PORT}/health"
+    if args.scenario == "autoservice":
+        selected: tuple[tuple[str, str, Any], ...] = (STEPS[0], AUTOSERVICE_STEP)
+    elif args.scenario == "acceptance":
+        selected = STEPS
+    else:
+        selected = (*STEPS, AUTOSERVICE_STEP)
     workdir = Path(tempfile.mkdtemp(prefix="crm-e2e-"))
     home = workdir / "home"
     home.mkdir()
@@ -696,10 +818,13 @@ def main() -> int:
 
     results: list[bool] = []
     try:
-        for port in (CORE_PORT, MCP_PORT):
+        ports = [CORE_PORT, MCP_PORT]
+        if args.scenario != "acceptance":
+            ports.append(NARROW_MCP_PORT)
+        for port in ports:
             ensure_port_free(port)
 
-        for number, title, step in STEPS:
+        for number, title, step in selected:
             try:
                 step(ctx)
             except CheckError as exc:
@@ -722,8 +847,8 @@ def main() -> int:
 
     passed = sum(results)
     print()
-    print(f"Итог: {passed}/{len(STEPS)} шагов PASS")
-    if passed == len(STEPS):
+    print(f"Итог: {passed}/{len(selected)} шагов PASS")
+    if passed == len(selected):
         shutil.rmtree(workdir, ignore_errors=True)
         return 0
     print(f"Временные файлы сохранены для разбора: {workdir}")

@@ -1,5 +1,3 @@
-"""Full agent scenario: generate → preview → apply → navigation → records."""
-
 from __future__ import annotations
 
 import json
@@ -67,7 +65,10 @@ async def test_agent_builds_section_and_works_with_records(stack):
     fetched = await stack.call("get_record", {"slug": slug, "record_id": first["id"]})
     assert fetched["data"]["amount"] == 2000
 
-    deleted = await stack.call("delete_record", {"slug": slug, "record_id": first["id"]})
+    deleted = await stack.call(
+        "delete_record",
+        {"slug": slug, "record_id": first["id"], "confirm": True},
+    )
     assert deleted["deleted"] is True
     remaining = await stack.call("list_records", {"slug": slug})
     assert remaining["total"] == 1
@@ -109,7 +110,9 @@ async def test_agent_edits_draft_before_apply(stack):
 
     rejected = await stack.call("reject_draft", {"draft_id": draft["id"], "reason": "не нужно"})
     assert rejected["status"] == "rejected"
-    assert await stack.call("list_collections") == {"items": [], "total": 0}
+    listing = await stack.call("list_collections")
+    assert listing["items"] == []
+    assert listing["total"] == 0
 
 
 async def test_agent_reads_catalog_and_project(stack):

@@ -16,8 +16,11 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from crm_core import models  # noqa: E402,F401 - registers metadata
+from crm_domain import models as domain_models  # noqa: E402
+
+domain_models.register()
 from crm_core.config import normalize_database_url  # noqa: E402
-from crm_core.db import Base  # noqa: E402
+from crm_core.db import Base, to_sync_url  # noqa: E402
 
 config = context.config
 if config.config_file_name is not None:
@@ -29,14 +32,14 @@ target_metadata = Base.metadata
 def get_url() -> str:
     explicit = os.environ.get("DATABASE_URL")
     if explicit:
-        return normalize_database_url(explicit)
+        return to_sync_url(normalize_database_url(explicit))
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
-        return normalize_database_url(configured)
+        return to_sync_url(normalize_database_url(configured))
     try:
         from crm_core.config import get_settings
 
-        return normalize_database_url(get_settings().database_url)
+        return to_sync_url(normalize_database_url(get_settings().database_url))
     except Exception:  # noqa: BLE001 - alembic must work without full settings
         return f"sqlite:///{(BACKEND_DIR / 'crm.db').as_posix()}"
 

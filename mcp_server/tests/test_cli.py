@@ -1,5 +1,3 @@
-"""CLI: machine-readable tool list and startup validation."""
-
 from __future__ import annotations
 
 import json

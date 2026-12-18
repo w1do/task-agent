@@ -1,16 +1,17 @@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/i18n'
 import type { FieldInputProps } from '../types'
 
-const REQUISITE_ITEMS = [
-  { key: 'inn', label: 'ИНН' },
-  { key: 'kpp', label: 'КПП' },
-  { key: 'ogrn', label: 'ОГРН' },
-  { key: 'bank', label: 'Банк' },
-  { key: 'bik', label: 'БИК' },
-  { key: 'account', label: 'Расчётный счёт' },
-  { key: 'corr_account', label: 'Корр. счёт' },
-  { key: 'address', label: 'Адрес' },
+const REQUISITE_KEYS = [
+  'inn',
+  'kpp',
+  'ogrn',
+  'bank',
+  'bik',
+  'account',
+  'corr_account',
+  'address',
 ] as const
 
 function asRecord(value: unknown): Record<string, string> {
@@ -27,6 +28,7 @@ function asRecord(value: unknown): Record<string, string> {
 }
 
 export function RequisitesField({ value, onChange, disabled, id }: FieldInputProps) {
+  const t = useT()
   const data = asRecord(value)
   const update = (key: string, next: string) => {
     const updated = { ...data }
@@ -39,16 +41,16 @@ export function RequisitesField({ value, onChange, disabled, id }: FieldInputPro
   }
   return (
     <div id={id} className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
-      {REQUISITE_ITEMS.map((item) => (
-        <div key={item.key} className="grid gap-1">
-          <Label htmlFor={id ? `${id}-${item.key}` : undefined} className="text-xs text-muted-foreground">
-            {item.label}
+      {REQUISITE_KEYS.map((key) => (
+        <div key={key} className="grid gap-1">
+          <Label htmlFor={id ? `${id}-${key}` : undefined} className="text-xs text-muted-foreground">
+            {t.fields.requisites[key === 'corr_account' ? 'corrAccount' : key]}
           </Label>
           <Input
-            id={id ? `${id}-${item.key}` : undefined}
+            id={id ? `${id}-${key}` : undefined}
             disabled={disabled}
-            value={data[item.key] ?? ''}
-            onChange={(event) => update(item.key, event.target.value)}
+            value={data[key] ?? ''}
+            onChange={(event) => update(key, event.target.value)}
           />
         </div>
       ))}

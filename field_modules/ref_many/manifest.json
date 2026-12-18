@@ -1,0 +1,60 @@
+{
+  "name": "ref_many",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Список ссылок",
+  "description": "Список ссылок на записи другой коллекции; хранятся идентификаторы",
+  "input_component": "RefManySelect",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "target_collection": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "on_delete": {
+        "type": "string",
+        "enum": [
+          "restrict",
+          "set_null",
+          "cascade"
+        ]
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": {
+    "type": [
+      "array",
+      "null"
+    ],
+    "items": {
+      "type": "integer"
+    }
+  },
+  "ui_schema": {
+    "widget": "ref_many",
+    "props": {},
+    "list_cell": "ref_many",
+    "filter": "ref_many"
+  },
+  "migrations": []
+}

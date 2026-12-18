@@ -1,5 +1,3 @@
-"""Build the skill package from live CRM core and MCP server metadata."""
-
 from __future__ import annotations
 
 import hashlib
@@ -47,7 +45,6 @@ class BuildResult:
 
 
 def package_dir(settings: Settings) -> Path:
-    """Каталог пакета: ``<CRM_SKILL_DIST_DIR>/crm-agent`` (по умолчанию ``<repo>/dist/skill/crm-agent``)."""
     return settings.resolved_skill_dist_dir / SKILL_DIRNAME
 
 
@@ -62,11 +59,9 @@ def _skill_error_from_tool(exc: ToolError) -> SkillError:
 
 
 async def build_manifest(server: CrmServer) -> dict[str, Any]:
-    """Collect the manifest payload from the live core, the module registry and the MCP server."""
-    client = server.client
     try:
-        meta = await client.meta()
-        modules = await client.request("GET", "/api/modules")
+        meta = await server.service.meta()
+        modules = await server.service.list_modules()
     except ToolError as exc:
         raise _skill_error_from_tool(exc) from exc
     tools = await server.mcp.list_tools()
@@ -104,7 +99,6 @@ async def build_manifest(server: CrmServer) -> dict[str, Any]:
 
 
 def render_files(manifest: dict[str, Any]) -> dict[str, str]:
-    """Render every package file except ``manifest.json`` itself."""
     return {
         SKILL_FILE: render.skill_markdown(manifest),
         TOOLS_FILE: render.tools_markdown(manifest),
@@ -115,7 +109,6 @@ def render_files(manifest: dict[str, Any]) -> dict[str, str]:
 
 
 def content_hash(files: dict[str, str]) -> str:
-    """Stable sha256 over the rendered files (path + content), independent of ``built_at``."""
     digest = hashlib.sha256()
     for path in sorted(files):
         digest.update(path.encode("utf-8"))
@@ -144,7 +137,6 @@ def write_package(out_dir: Path, manifest: dict[str, Any], files: dict[str, str]
 
 
 def read_manifest(path: Path) -> dict[str, Any]:
-    """Read and validate ``manifest.json`` of a built or installed package."""
     manifest_path = path / MANIFEST_FILE
     if not manifest_path.is_file():
         raise SkillPackageInvalid(
@@ -174,7 +166,6 @@ def read_manifest(path: Path) -> dict[str, Any]:
 
 
 async def build_package(server: CrmServer, out_dir: str | Path | None = None) -> BuildResult:
-    """Build (or rebuild) the skill package into ``out_dir`` (defaults to ``dist/skill/crm-agent``)."""
     manifest = await build_manifest(server)
     files = render_files(manifest)
     complete = complete_manifest(manifest, files)

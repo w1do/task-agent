@@ -1,5 +1,3 @@
-"""Draft pipeline: additive changes, destructive confirmations and manual edits."""
-
 from __future__ import annotations
 
 import json
@@ -7,6 +5,7 @@ import json
 from helpers import (
     agent_headers,
     apply_draft,
+    audit_entries,
     collection_schema,
     create_draft,
     insert_record,
@@ -225,6 +224,23 @@ def test_record_update_after_field_removal_still_works(client):
     assert response.json()["data"] == {"title": "Сделка А", "amount": 555}
 
 
+def test_removing_field_deletes_values_and_writes_audit(client):
+    _filled_collection(client)
+    draft = create_draft(client, [{"op": "remove_field", "slug": "deals", "key": "comment"}])
+    preview = preview_draft(client, draft["id"])["preview"]
+    warning = next(item for item in preview["warnings"] if item["code"] == "FIELD_DATA_LOSS")
+    assert warning["records_with_values"] == 1
+    assert "ключ исчезнет из записей" in warning["message"]
+
+    applied = apply_draft(client, draft["id"], confirm=True)
+    assert applied.status_code == 200, applied.text
+    records = list_records(client, "deals")["items"]
+    assert all("comment" not in record["data"] for record in records)
+    entries = audit_entries(client, operation="field.remove")
+    assert entries[0]["details"]["records_affected"] == 1
+    assert entries[0]["details"]["records_with_values"] == 1
+
+
 def test_renaming_field_moves_values_and_does_not_require_confirmation(client):
     _filled_collection(client)
     draft = create_draft(
@@ -271,3 +287,57 @@ def test_permissions_can_be_granted_through_a_draft(client, admin_headers):
     assert [section["slug"] for section in navigation(client, headers=headers)["sections"]] == [
         "deals",
     ]
+
+
+def test_draft_payload_accepts_auto_and_overrides_setting(client):
+    operations = [
+        {
+            "op": "create_collection",
+            "slug": "notes",
+            "name": "Заметки",
+            "fields": [{"key": "title", "label": "Название", "type": "text"}],
+        },
+    ]
+    forced = create_draft(client, operations, auto=True)
+    assert forced["status"] == "applied"
+    assert forced["result"]["collections"][0]["slug"] == "notes"
+
+    second_operations = [
+        {
+            "op": "create_collection",
+            "slug": "tasks",
+            "name": "Задачи",
+            "fields": [{"key": "title", "label": "Название", "type": "text"}],
+        },
+    ]
+    manual = create_draft(client, second_operations, auto=False)
+    assert manual["status"] == "pending"
+    assert apply_draft(client, manual["id"]).status_code == 200
+
+
+def test_update_collection_with_description_null_clears_description(client):
+    make_collection(client, slug="deals", name="Сделки")
+    update = create_draft(
+        client,
+        [
+            {
+                "op": "update_collection",
+                "slug": "deals",
+                "description": "Новое описание",
+                "name": "Сделки 2",
+            },
+        ],
+    )
+    assert apply_draft(client, update["id"]).status_code == 200
+    assert collection_schema(client, "deals")["description"] == "Новое описание"
+
+    clear = create_draft(
+        client,
+        [{"op": "update_collection", "slug": "deals", "description": None}],
+    )
+    preview = preview_draft(client, clear["id"])["preview"]
+    assert preview["classification"] == "additive"
+    assert apply_draft(client, clear["id"]).status_code == 200
+    schema = collection_schema(client, "deals")
+    assert schema["description"] is None
+    assert schema["name"] == "Сделки 2"

@@ -16,6 +16,8 @@ __pycache__/
 .mypy_cache/
 .coverage
 htmlcov/
+test-results/
+playwright-report/
 
 # Локальные базы данных
 *.db
@@ -27,3 +29,5 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+.memory/*
+!.memory/annotations.json

@@ -1,5 +1,3 @@
-"""Recreating a collection inside one draft replaces the previous row."""
-
 from __future__ import annotations
 
 from helpers import (

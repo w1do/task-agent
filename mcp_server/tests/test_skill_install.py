@@ -1,5 +1,3 @@
-"""Skill package install: agent targets, atomic updates and compatibility refusals."""
-
 from __future__ import annotations
 
 import json

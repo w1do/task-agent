@@ -2,6 +2,8 @@ import { apiRequest } from './client'
 import type {
   AuditEntry,
   AuditQuery,
+  BoardQuery,
+  BoardResponse,
   Collection,
   CurrentActor,
   Draft,
@@ -20,6 +22,11 @@ import type {
   SchemaGenerateResponse,
   SettingsPayload,
   User,
+  View,
+  ViewDeleteResponse,
+  ViewListResponse,
+  ViewPatchPayload,
+  ViewPayload,
   VersionsResponse,
 } from './types'
 
@@ -29,6 +36,7 @@ export interface DraftPayload {
   base_version?: number
   idempotency_key?: string
   note?: string
+  auto?: boolean
 }
 
 export interface DraftPatchPayload {
@@ -90,8 +98,27 @@ export const recordsApi = {
         filter: query.filter,
         q: query.q,
         sort: query.sort,
+        cursor: query.cursor,
         limit: query.limit,
         offset: query.offset,
+        trash: query.trash,
+        include: query.include,
+        expand: query.expand,
+      },
+    })
+  },
+  board(slug: string, query: BoardQuery): Promise<BoardResponse> {
+    return apiRequest<BoardResponse>(`/api/collections/${encodeURIComponent(slug)}/board`, {
+      query: {
+        group_by: query.group_by,
+        filter: query.filter,
+        q: query.q,
+        sort: query.sort,
+        column: query.column,
+        cursor: query.cursor,
+        limit: query.limit,
+        include: query.include,
+        expand: query.expand,
       },
     })
   },
@@ -116,6 +143,41 @@ export const recordsApi = {
     return apiRequest<void>(
       `/api/collections/${encodeURIComponent(slug)}/records/${recordId}`,
       { method: 'DELETE' },
+    )
+  },
+}
+
+export const viewsApi = {
+  list(slug: string): Promise<ViewListResponse> {
+    return apiRequest<ViewListResponse>(`/api/collections/${encodeURIComponent(slug)}/views`)
+  },
+  get(slug: string, viewId: number): Promise<View> {
+    return apiRequest<View>(
+      `/api/collections/${encodeURIComponent(slug)}/views/${viewId}`,
+    )
+  },
+  create(slug: string, payload: ViewPayload): Promise<View> {
+    return apiRequest<View>(`/api/collections/${encodeURIComponent(slug)}/views`, {
+      method: 'POST',
+      body: payload,
+    })
+  },
+  update(slug: string, viewId: number, payload: ViewPatchPayload): Promise<View> {
+    return apiRequest<View>(
+      `/api/collections/${encodeURIComponent(slug)}/views/${viewId}`,
+      { method: 'PATCH', body: payload },
+    )
+  },
+  remove(slug: string, viewId: number): Promise<ViewDeleteResponse> {
+    return apiRequest<ViewDeleteResponse>(
+      `/api/collections/${encodeURIComponent(slug)}/views/${viewId}`,
+      { method: 'DELETE' },
+    )
+  },
+  setDefault(slug: string, viewId: number): Promise<View> {
+    return apiRequest<View>(
+      `/api/collections/${encodeURIComponent(slug)}/views/${viewId}/default`,
+      { method: 'PUT' },
     )
   },
 }
@@ -198,6 +260,12 @@ export const usersApi = {
       `/api/users/${userId}/permissions/${encodeURIComponent(collection)}`,
       { method: 'DELETE' },
     )
+  },
+  setLocale(userId: number, locale: string | null): Promise<User> {
+    return apiRequest<User>(`/api/users/${userId}/locale`, {
+      method: 'PUT',
+      body: { locale },
+    })
   },
 }
 

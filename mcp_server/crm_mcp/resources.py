@@ -1,5 +1,3 @@
-"""MCP resources: data model, module registry, safe changes, catalog and collection schemas."""
-
 from __future__ import annotations
 
 import json
@@ -8,9 +6,9 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ResourceError, ToolError
 
-from .core_client import CoreClient
 from .errors import error_code, error_message
 from .rules import DATA_MODEL_MD, SAFE_CHANGES_MD
+from .service.base import CrmService
 
 
 def _read_error(exc: ToolError) -> ResourceError:
@@ -22,23 +20,11 @@ def _read_error(exc: ToolError) -> ResourceError:
     )
 
 
-async def _json(client: CoreClient, path: str) -> str:
-    try:
-        payload: Any = await client.request("GET", path)
-    except ToolError as exc:
-        raise _read_error(exc) from exc
+def _json(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-async def _text(client: CoreClient, path: str) -> str:
-    try:
-        text: str = await client.request("GET", path, expect="text")
-    except ToolError as exc:
-        raise _read_error(exc) from exc
-    return text
-
-
-def register(mcp: FastMCP, client: CoreClient) -> None:
+def register(mcp: FastMCP, service: CrmService) -> None:
     @mcp.resource(
         "crm://data-model",
         name="data-model",
@@ -57,7 +43,10 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         mime_type="application/json",
     )
     async def modules() -> str:
-        return await _json(client, "/api/modules")
+        try:
+            return _json(await service.list_modules())
+        except ToolError as exc:
+            raise _read_error(exc) from exc
 
     @mcp.resource(
         "crm://safe-changes",
@@ -77,7 +66,11 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         mime_type="text/markdown",
     )
     async def catalog() -> str:
-        return await _text(client, "/api/catalog.md")
+        try:
+            payload = await service.get_catalog(markdown=True)
+        except ToolError as exc:
+            raise _read_error(exc) from exc
+        return str(payload.get("markdown", ""))
 
     @mcp.resource(
         "crm://collections/{slug}",
@@ -87,4 +80,7 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         mime_type="application/json",
     )
     async def collection_schema(slug: str) -> str:
-        return await _json(client, f"/api/collections/{slug}")
+        try:
+            return _json(await service.get_collection_schema(slug))
+        except ToolError as exc:
+            raise _read_error(exc) from exc

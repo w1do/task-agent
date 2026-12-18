@@ -1,9 +1,7 @@
-"""Append-only audit journal."""
-
 from __future__ import annotations
 
 import pytest
-from helpers import agent_headers, audit_entries, make_collection
+from helpers import agent_headers, audit_entries, make_collection, run_async
 from sqlalchemy import delete, select, update
 
 from crm_core.errors import CrmError
@@ -14,29 +12,32 @@ def test_audit_log_cannot_be_updated_or_deleted(client):
     make_collection(client, slug="deals", name="Сделки")
     ctx = client.app.state.ctx
 
-    with ctx.session_factory() as session:
-        entry = session.scalars(select(AuditLog)).first()
-        assert entry is not None
-        with pytest.raises(CrmError):
-            session.execute(
-                update(AuditLog).where(AuditLog.id == entry.id).values(reason="tampered"),
-            )
-        session.rollback()
+    async def _check() -> None:
+        async with ctx.session_factory() as session:
+            entry = (await session.scalars(select(AuditLog))).first()
+            assert entry is not None
+            with pytest.raises(CrmError):
+                await session.execute(
+                    update(AuditLog).where(AuditLog.id == entry.id).values(reason="tampered"),
+                )
+            await session.rollback()
 
-    with ctx.session_factory() as session:
-        with pytest.raises(CrmError):
-            session.execute(delete(AuditLog))
-        session.rollback()
+        async with ctx.session_factory() as session:
+            with pytest.raises(CrmError):
+                await session.execute(delete(AuditLog))
+            await session.rollback()
 
-    with ctx.session_factory() as session:
-        entry = session.scalars(select(AuditLog)).first()
-        entry.reason = "tampered"
-        with pytest.raises(CrmError):
-            session.commit()
-        session.rollback()
+        async with ctx.session_factory() as session:
+            entry = (await session.scalars(select(AuditLog))).first()
+            entry.reason = "tampered"
+            with pytest.raises(CrmError):
+                await session.commit()
+            await session.rollback()
 
-    with ctx.session_factory() as session:
-        assert session.scalars(select(AuditLog)).first().reason != "tampered"
+        async with ctx.session_factory() as session:
+            assert (await session.scalars(select(AuditLog))).first().reason != "tampered"
+
+    run_async(_check())
 
 
 def test_audit_records_successful_and_refused_mutations(client):

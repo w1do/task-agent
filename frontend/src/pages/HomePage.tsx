@@ -8,15 +8,17 @@ import { PageHeader } from '@/components/PageHeader'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useT } from '@/i18n'
 
 export function HomePage() {
+  const t = useT()
   const { actor, isSuperadmin } = useAuth()
   const navigation = useNavigation()
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Рабочий стол"
+        title={t.home.title}
         description={
           actor?.display_name
             ? `${actor.display_name} (${actor.email ?? ''})`
@@ -24,24 +26,24 @@ export function HomePage() {
         }
       />
 
-      {navigation.error ? <ErrorAlert error={navigation.error} title="Не удалось загрузить навигацию" /> : null}
+      {navigation.error ? (
+        <ErrorAlert error={navigation.error} title={t.home.loadNavigationError} />
+      ) : null}
 
       {navigation.data?.warnings.map((warning, index) => (
         <Alert key={`${warning.code}-${index}`} variant="warning">
-          <AlertTitle>Предупреждение навигации</AlertTitle>
+          <AlertTitle>{t.home.warningTitle}</AlertTitle>
           <AlertDescription>{warning.message}</AlertDescription>
         </Alert>
       ))}
 
-      {navigation.isLoading ? <LoadingBlock label="Загрузка разделов…" /> : null}
+      {navigation.isLoading ? <LoadingBlock label={t.home.loadingSections} /> : null}
 
       {navigation.data && navigation.data.sections.length === 0 ? (
         <Alert>
-          <AlertTitle>Разделов пока нет</AlertTitle>
+          <AlertTitle>{t.home.emptyTitle}</AlertTitle>
           <AlertDescription>
-            {isSuperadmin
-              ? 'Создайте коллекцию в разделе «Коллекции» или сгенерируйте её по текстовому запросу.'
-              : 'Обратитесь к администратору за доступом к разделам.'}
+            {isSuperadmin ? t.home.emptySuperadmin : t.home.emptyUser}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -63,13 +65,13 @@ export function HomePage() {
                 <Badge variant="outline">v{section.schema_version}</Badge>
               </div>
               <CardDescription>
-                {section.description || `Полей: ${section.fields.length}`}
+                {section.description || t.home.fieldsCount(section.fields.length)}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <p className="text-xs text-muted-foreground">Код: {section.slug}</p>
+              <p className="text-xs text-muted-foreground">{t.home.code(section.slug)}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {section.fields.map((field) => field.label).join(', ') || 'Поля не заданы'}
+                {section.fields.map((field) => field.label).join(', ') || t.home.noFields}
               </p>
             </CardContent>
           </Card>

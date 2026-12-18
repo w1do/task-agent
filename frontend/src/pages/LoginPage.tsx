@@ -8,8 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/i18n'
 
 export function LoginPage() {
+  const t = useT()
   const { token, login } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
@@ -32,16 +34,16 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
+    <main className="flex min-h-screen items-center justify-center bg-background p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Вход в CRM</CardTitle>
-          <CardDescription>Email и пароль учётной записи</CardDescription>
+          <CardTitle>{t.login.title}</CardTitle>
+          <CardDescription>{t.login.description}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="grid gap-4" onSubmit={handleSubmit}>
             <div className="grid gap-1.5">
-              <Label htmlFor="login-email">Email</Label>
+              <Label htmlFor="login-email">{t.login.email}</Label>
               <Input
                 id="login-email"
                 type="email"
@@ -52,7 +54,7 @@ export function LoginPage() {
               />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="login-password">Пароль</Label>
+              <Label htmlFor="login-password">{t.login.password}</Label>
               <Input
                 id="login-password"
                 type="password"
@@ -62,13 +64,13 @@ export function LoginPage() {
                 onChange={(event) => setPassword(event.target.value)}
               />
             </div>
-            {mutation.error ? <ErrorAlert error={mutation.error} title="Не удалось войти" /> : null}
+            {mutation.error ? <ErrorAlert error={mutation.error} title={t.login.errorTitle} /> : null}
             <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? 'Вход…' : 'Войти'}
+              {mutation.isPending ? t.login.submitting : t.login.submit}
             </Button>
           </form>
         </CardContent>
       </Card>
-    </div>
+    </main>
   )
 }

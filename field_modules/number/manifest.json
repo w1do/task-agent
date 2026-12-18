@@ -8,13 +8,43 @@
   "config_schema": {
     "type": "object",
     "properties": {
-      "integer": { "type": "boolean" },
-      "min": { "type": "number" },
-      "max": { "type": "number" }
+      "integer": {
+        "type": "boolean"
+      },
+      "min": {
+        "type": "number"
+      },
+      "max": {
+        "type": "number"
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
     },
     "additionalProperties": false
   },
-  "value_schema": { "type": ["number", "string", "null"] },
+  "value_schema": {
+    "type": [
+      "number",
+      "string",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "number",
+    "props": {},
+    "list_cell": "number",
+    "filter": "number"
+  },
   "migrations": [
     {
       "handler": "migrate_from_text",

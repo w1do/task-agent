@@ -19,3 +19,17 @@ def _normalize(value: Any, config: dict[str, Any], label: str) -> str:
 
 def validate(value: Any, config: dict[str, Any]) -> str:
     return _normalize(value, config, "имя")
+
+
+def migrate_value(old_type: str, new_type: str, value: Any) -> Any:
+    if new_type != "first_name":
+        raise ValueError(f"модуль first_name не умеет мигрировать в «{new_type}»")
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        raise ValueError("логическое значение не приводится к имени")
+    if isinstance(value, (int, float)):
+        return str(value)
+    raise ValueError(f"миграция из «{old_type}» в «first_name» не поддерживается")

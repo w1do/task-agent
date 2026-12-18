@@ -1,5 +1,3 @@
-"""Agent key authentication, JWT login and per-collection permissions."""
-
 from __future__ import annotations
 
 from helpers import (

@@ -1,23 +1,84 @@
 import type { Field, FieldModuleInfo } from '@/api/types'
 import type { FieldComponent } from './types'
+import { CheckboxField } from './components/CheckboxField'
+import { ColorField } from './components/ColorField'
+import { DateField } from './components/DateField'
+import { DateTimeField } from './components/DateTimeField'
+import { EmailField } from './components/EmailField'
+import { JsonField } from './components/JsonField'
+import { MoneyField } from './components/MoneyField'
+import { MultiSelectField } from './components/MultiSelectField'
 import { NumberField } from './components/NumberField'
 import { PhoneField } from './components/PhoneField'
+import { ReadonlyField } from './components/ReadonlyField'
+import { RefField } from './components/RefField'
+import { RefManyField } from './components/RefManyField'
 import { RequisitesField } from './components/RequisitesField'
+import { SelectField } from './components/SelectField'
 import { StatusSelect } from './components/StatusSelect'
+import { StatusWidget } from './components/StatusWidget'
+import { TextareaField } from './components/TextareaField'
 import { TextField } from './components/TextField'
+import { UrlField } from './components/UrlField'
 
-/**
- * Registry of input components keyed by the manifest `input_component` name.
- * Module names are registered as aliases so a manifest without `input_component`
- * still resolves to the right control.
- */
-export const fieldRegistry: Record<string, FieldComponent> = {
+const widgets = new Map<string, FieldComponent>()
+
+export function registerWidget(name: string, component: FieldComponent): void {
+  widgets.set(name, component)
+}
+
+export const WIDGET_NAMES = [
+  'text',
+  'textarea',
+  'number',
+  'money',
+  'date',
+  'datetime',
+  'select',
+  'multiselect',
+  'checkbox',
+  'phone',
+  'email',
+  'url',
+  'status',
+  'ref',
+  'ref_many',
+  'readonly',
+  'color',
+  'json',
+] as const
+
+const defaultWidgets: Record<(typeof WIDGET_NAMES)[number], FieldComponent> = {
+  text: TextField,
+  textarea: TextareaField,
+  number: NumberField,
+  money: MoneyField,
+  date: DateField,
+  datetime: DateTimeField,
+  select: SelectField,
+  multiselect: MultiSelectField,
+  checkbox: CheckboxField,
+  phone: PhoneField,
+  email: EmailField,
+  url: UrlField,
+  status: StatusWidget,
+  ref: RefField,
+  ref_many: RefManyField,
+  readonly: ReadonlyField,
+  color: ColorField,
+  json: JsonField,
+}
+
+for (const [name, component] of Object.entries(defaultWidgets)) {
+  registerWidget(name, component)
+}
+
+const legacyRegistry: Record<string, FieldComponent> = {
   TextField,
   NumberField,
   StatusSelect,
   PhoneField,
   RequisitesField,
-  // module-name aliases
   text: TextField,
   first_name: TextField,
   last_name: TextField,
@@ -27,8 +88,12 @@ export const fieldRegistry: Record<string, FieldComponent> = {
   requisites: RequisitesField,
 }
 
-/** Canonical component names for module-name aliases. */
-const canonicalNames: Record<string, string> = {
+const legacyCanonicalNames: Record<string, string> = {
+  TextField: 'TextField',
+  NumberField: 'NumberField',
+  StatusSelect: 'StatusSelect',
+  PhoneField: 'PhoneField',
+  RequisitesField: 'RequisitesField',
   text: 'TextField',
   first_name: 'TextField',
   last_name: 'TextField',
@@ -40,15 +105,40 @@ const canonicalNames: Record<string, string> = {
 
 export interface ResolvedFieldComponent {
   Component: FieldComponent
-  /** Registry key that matched, or the requested component name when falling back. */
   name: string
-  /** False when no registered component matched and `TextField` is used instead. */
   known: boolean
-  /** Human-readable manifest component name for the fallback warning. */
   requested: string | null
 }
 
-export function resolveFieldComponent(
+function componentName(component: FieldComponent, fallback: string): string {
+  return component.displayName ?? component.name ?? fallback
+}
+
+function resolveWidget(field: {
+  ui_schema?: Field['ui_schema']
+}): ResolvedFieldComponent | null {
+  const widget = field.ui_schema?.widget
+  if (typeof widget !== 'string' || widget.length === 0) {
+    return null
+  }
+  const Component = widgets.get(widget)
+  if (!Component) {
+    return {
+      Component: TextField,
+      name: 'TextField',
+      known: false,
+      requested: widget,
+    }
+  }
+  return {
+    Component,
+    name: componentName(Component, widget),
+    known: true,
+    requested: widget,
+  }
+}
+
+function resolveLegacy(
   field: Pick<Field, 'type'> & { module?: FieldModuleInfo | null },
 ): ResolvedFieldComponent {
   const candidates: Array<{ name: string; requested: string | null }> = []
@@ -62,11 +152,11 @@ export function resolveFieldComponent(
   candidates.push({ name: field.type, requested: inputComponent ?? field.type })
 
   for (const candidate of candidates) {
-    const Component = fieldRegistry[candidate.name]
+    const Component = legacyRegistry[candidate.name]
     if (Component) {
       return {
         Component,
-        name: canonicalNames[candidate.name] ?? candidate.name,
+        name: legacyCanonicalNames[candidate.name] ?? candidate.name,
         known: true,
         requested: candidate.requested,
       }
@@ -79,4 +169,13 @@ export function resolveFieldComponent(
     known: false,
     requested: inputComponent ?? field.module?.name ?? field.type,
   }
+}
+
+export function resolveFieldComponent(
+  field: Pick<Field, 'type'> & {
+    module?: FieldModuleInfo | null
+    ui_schema?: Field['ui_schema']
+  },
+): ResolvedFieldComponent {
+  return resolveWidget(field) ?? resolveLegacy(field)
 }

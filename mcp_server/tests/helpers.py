@@ -1,11 +1,6 @@
-"""Shared helpers for the MCP server test suite.
-
-The core runs in-process (its FastAPI app is passed to ``httpx.ASGITransport``), so tests
-exercise the real HTTP contract without a network listener.
-"""
-
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import shutil
@@ -19,8 +14,9 @@ from typing import Any
 import httpx
 import uvicorn
 from crm_core.config import Settings as CoreSettings
-from crm_core.db import Base
+from crm_core.db import create_schema
 from crm_core.main import create_app as create_core_app
+from crm_core.services import modules as core_modules_service
 from fastapi import FastAPI
 from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -54,15 +50,23 @@ def make_core_settings(
     auto_mode: bool = False,
     name: str = "core.db",
     modules_dir: Path | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> CoreSettings:
+    options: dict[str, Any] = {
+        "database_url": f"sqlite:///{(tmp_path / name).as_posix()}",
+        "secret_key": "test-secret-key-0123456789-abcdefghij",
+        "superadmin_email": SUPERADMIN_EMAIL,
+        "superadmin_password": SUPERADMIN_PASSWORD,
+        "mcp_api_key": AGENT_KEY,
+        "auto_mode": auto_mode,
+        "field_modules_dir": modules_dir or FIELD_MODULES_DIR,
+        "log_stream": "stderr",
+        "backup_dir": tmp_path / "backups",
+    }
+    if extra:
+        options.update(extra)
     return CoreSettings(
-        database_url=f"sqlite:///{(tmp_path / name).as_posix()}",
-        secret_key="test-secret-key-0123456789-abcdefghij",
-        superadmin_email=SUPERADMIN_EMAIL,
-        superadmin_password=SUPERADMIN_PASSWORD,
-        mcp_api_key=AGENT_KEY,
-        auto_mode=auto_mode,
-        field_modules_dir=modules_dir or FIELD_MODULES_DIR,
+        **options,
     )
 
 
@@ -72,6 +76,8 @@ def make_mcp_settings(
     core_url: str = MCP_BASE_URL,
     skill_dist_dir: Path | None = None,
     skill_autobuild: bool = True,
+    mode: str = "http",
+    disabled_modules: list[str] | None = None,
 ) -> Settings:
     return Settings(
         mcp_api_key=api_key,
@@ -80,17 +86,16 @@ def make_mcp_settings(
         port=8765,
         skill_dist_dir=skill_dist_dir,
         skill_autobuild=skill_autobuild,
+        mode=mode,
+        disabled_modules=disabled_modules or [],
     )
 
 
 def build_core_app(settings: CoreSettings) -> FastAPI:
-    app = create_core_app(settings)
-    Base.metadata.create_all(app.state.ctx.engine)
-    return app
+    return create_core_app(settings)
 
 
 def error_payload(text: str) -> dict[str, Any]:
-    """Extract the JSON body that follows the SDK text prefix of a tool error."""
     start = text.find("{")
     assert start != -1, text
     return json.loads(text[start:])
@@ -102,8 +107,6 @@ def error_code(text: str) -> str:
 
 @dataclass
 class Stack:
-    """A running core, the MCP server and a connected client session."""
-
     core_app: FastAPI
     server: CrmServer
     session: Any
@@ -128,13 +131,34 @@ async def open_stack(
     api_key: str = AGENT_KEY,
     modules_dir: Path | None = None,
     skill_dist_dir: Path | None = None,
+    mode: str = "http",
+    core_extra: dict[str, Any] | None = None,
+    disabled_modules: list[str] | None = None,
 ) -> AsyncIterator[Stack]:
     core_app = build_core_app(
-        make_core_settings(tmp_path, auto_mode=auto_mode, modules_dir=modules_dir),
+        make_core_settings(
+            tmp_path,
+            auto_mode=auto_mode,
+            modules_dir=modules_dir,
+            extra=core_extra,
+        ),
     )
+    await create_schema(core_app.state.ctx.engine)
+    async with core_app.state.ctx.session_factory() as session:
+        await core_modules_service.bootstrap_module_trust(session, core_app.state.ctx.settings)
+        await session.commit()
     async with core_app.router.lifespan_context(core_app):
-        mcp_settings = make_mcp_settings(api_key=api_key, skill_dist_dir=skill_dist_dir)
-        server = build_server(mcp_settings, transport=httpx.ASGITransport(app=core_app))
+        mcp_settings = make_mcp_settings(
+            api_key=api_key,
+            skill_dist_dir=skill_dist_dir,
+            mode=mode,
+            disabled_modules=disabled_modules,
+        )
+        server = build_server(
+            mcp_settings,
+            transport=httpx.ASGITransport(app=core_app) if mode == "http" else None,
+            core_ctx=core_app.state.ctx if mode == "embedded" else None,
+        )
         try:
             async with create_connected_server_and_client_session(server.mcp) as session:
                 await session.initialize()
@@ -145,7 +169,6 @@ async def open_stack(
 
 @contextlib.asynccontextmanager
 async def open_http_client(server: CrmServer, api_key: str = AGENT_KEY) -> AsyncIterator[httpx.AsyncClient]:
-    """Real streamable HTTP transport behind the agent-key middleware."""
     starlette_app = server.http_app()
     app = AgentKeyMiddleware(starlette_app, api_key)
     async with starlette_app.router.lifespan_context(starlette_app):
@@ -155,8 +178,6 @@ async def open_http_client(server: CrmServer, api_key: str = AGENT_KEY) -> Async
 
 
 def exploding_transport() -> httpx.MockTransport:
-    """A transport that behaves like an unreachable core."""
-
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("core is down", request=request)
 
@@ -164,7 +185,6 @@ def exploding_transport() -> httpx.MockTransport:
 
 
 def copy_field_modules(target: Path) -> Path:
-    """Copy the repository field modules into ``target`` so tests can add more."""
     target.mkdir(parents=True, exist_ok=True)
     for child in FIELD_MODULES_DIR.iterdir():
         if child.is_dir():
@@ -173,7 +193,6 @@ def copy_field_modules(target: Path) -> Path:
 
 
 def write_field_module(directory: Path, name: str, *, version: str = "1.0.0") -> Path:
-    """Write a minimal active field module (manifest only, no ``module.py``)."""
     target = directory / name
     target.mkdir(parents=True, exist_ok=True)
     manifest = {
@@ -192,7 +211,6 @@ def write_field_module(directory: Path, name: str, *, version: str = "1.0.0") ->
 
 
 def prepare_cli_env(monkeypatch: Any, core_url: str, tmp_path: Path, *, mcp_port: int = 1) -> Path:
-    """Point the CLI at a live core and a throwaway HOME (real ~/.claude is never touched)."""
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("CRM_CORE_URL", core_url)
@@ -205,9 +223,16 @@ def prepare_cli_env(monkeypatch: Any, core_url: str, tmp_path: Path, *, mcp_port
 
 @contextlib.contextmanager
 def running_core(tmp_path: Path, *, modules_dir: Path | None = None) -> Iterator[tuple[str, CoreSettings]]:
-    """Run the real core app under uvicorn in a thread and yield its base URL."""
     settings = make_core_settings(tmp_path, modules_dir=modules_dir)
     app = build_core_app(settings)
+    asyncio.run(create_schema(app.state.ctx.engine))
+
+    async def _bootstrap_trust() -> None:
+        async with app.state.ctx.session_factory() as session:
+            await core_modules_service.bootstrap_module_trust(session, settings)
+            await session.commit()
+
+    asyncio.run(_bootstrap_trust())
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="on"),
     )
@@ -227,7 +252,6 @@ def running_core(tmp_path: Path, *, modules_dir: Path | None = None) -> Iterator
 
 @contextlib.contextmanager
 def running_mcp(settings: Settings) -> Iterator[str]:
-    """Run the MCP server (streamable HTTP) under uvicorn in a thread; yield its base URL."""
     server = build_server(settings)
     app = server.protected_app(settings.require_api_key())
     uvicorn_server = uvicorn.Server(

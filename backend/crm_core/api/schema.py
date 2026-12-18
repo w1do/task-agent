@@ -1,6 +1,6 @@
-"""Schema generation from a text prompt."""
-
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter
 
@@ -13,19 +13,19 @@ router = APIRouter(tags=["schema"], prefix="/api/schema")
 
 
 @router.post("/generate", status_code=201)
-def generate_schema(
+async def generate_schema(
     payload: SchemaGeneratePayload,
     ctx: Ctx,
     session: SessionDep,
     principal: PrincipalDep,
-) -> dict:
-    access.require_superadmin(ctx, principal, operation="schema.generate")
-    draft = schema_gen.generate_draft(
+) -> dict[str, Any]:
+    await access.require_superadmin(ctx, principal, operation="schema.generate")
+    draft = await schema_gen.generate_draft(
         session,
         ctx,
         principal,
         payload.prompt,
         idempotency_key=payload.idempotency_key,
     )
-    preview = drafts_service.build_preview(session, ctx, draft).to_dict()
+    preview = (await drafts_service.build_preview(session, ctx, draft)).to_dict()
     return {"draft": drafts_service.serialize_draft(draft), "preview": preview}

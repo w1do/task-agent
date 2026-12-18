@@ -1,6 +1,6 @@
-"""Auto-catalog of collections, fields and modules."""
-
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse
@@ -12,13 +12,13 @@ router = APIRouter(tags=["catalog"])
 
 
 @router.get("/api/catalog")
-def get_catalog(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> dict:
-    return catalog_service.build_catalog(session, ctx, principal)
+async def get_catalog(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> dict[str, Any]:
+    return await catalog_service.build_catalog(session, ctx, principal)
 
 
 @router.get("/api/catalog.md", response_class=PlainTextResponse)
-def get_catalog_markdown(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> PlainTextResponse:
-    catalog = catalog_service.build_catalog(session, ctx, principal)
+async def get_catalog_markdown(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> PlainTextResponse:
+    catalog = await catalog_service.build_catalog(session, ctx, principal)
     return PlainTextResponse(
         catalog_service.render_markdown(catalog),
         media_type="text/markdown; charset=utf-8",

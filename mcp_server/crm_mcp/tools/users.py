@@ -1,22 +1,20 @@
-"""Tools for users and per-collection access rights."""
-
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
-from ..core_client import CoreClient
 from ..errors import raise_tool_error
+from ..service.base import CrmService
 
 
 async def _resolve_user_id(
-    client: CoreClient,
+    service: CrmService,
     *,
     user_id: int | None,
     email: str | None,
 ) -> int:
-    """Accept either ``user_id`` or ``email``; resolve the e-mail through the core."""
     if user_id is not None:
         return user_id
     if not email:
@@ -25,7 +23,7 @@ async def _resolve_user_id(
             "Укажите user_id или email пользователя",
             {"user_id": user_id, "email": email},
         )
-    listing = await client.request("GET", "/api/users")
+    listing = await service.list_users(cursor=None, limit=200)
     needle = email.strip().lower()
     for item in listing.get("items", []):
         if str(item.get("email", "")).lower() == needle:
@@ -33,32 +31,38 @@ async def _resolve_user_id(
     raise_tool_error("NOT_FOUND", f"Пользователь «{email}» не найден", {"email": email})
 
 
-def register(mcp: FastMCP, client: CoreClient) -> None:
-    @mcp.tool()
-    async def list_users() -> dict[str, Any]:
-        """Пользователи ЦРМ с их правами на разделы."""
-        return await client.request("GET", "/api/users")
+def register(mcp: FastMCP, service: CrmService) -> None:
+    @mcp.tool(
+        description="""Пользователи ЦРМ с их правами на разделы.""",
+    )
+    async def list_users(
+        cursor: Annotated[
+            str | None,
+            Field(description="Курсор следующей страницы из next_cursor предыдущего ответа"),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        return await service.list_users(cursor=cursor, limit=limit)
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Создать пользователя ЦРМ; по умолчанию без прав на разделы.""",
+    )
     async def create_user(
         email: str,
         password: str,
         display_name: str | None = None,
         is_superadmin: bool = False,
     ) -> dict[str, Any]:
-        """Создать пользователя ЦРМ; по умолчанию без прав на разделы."""
-        return await client.request(
-            "POST",
-            "/api/users",
-            json={
-                "email": email,
-                "password": password,
-                "display_name": display_name,
-                "is_superadmin": is_superadmin,
-            },
+        return await service.create_user(
+            email=email,
+            password=password,
+            display_name=display_name,
+            is_superadmin=is_superadmin,
         )
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Выдать пользователю доступ к разделу: чтение и/или запись.""",
+    )
     async def grant_access(
         collection: str,
         user_id: int | None = None,
@@ -66,21 +70,21 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         can_read: bool = True,
         can_write: bool = True,
     ) -> dict[str, Any]:
-        """Выдать пользователю доступ к разделу: чтение и/или запись."""
-        resolved = await _resolve_user_id(client, user_id=user_id, email=email)
-        return await client.request(
-            "PUT",
-            f"/api/users/{resolved}/permissions",
-            json={"collection": collection, "can_read": can_read, "can_write": can_write},
+        resolved = await _resolve_user_id(service, user_id=user_id, email=email)
+        return await service.grant_access(
+            collection=collection,
+            user_id=resolved,
+            can_read=can_read,
+            can_write=can_write,
         )
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Отозвать у пользователя доступ к разделу.""",
+    )
     async def revoke_access(
         collection: str,
         user_id: int | None = None,
         email: str | None = None,
     ) -> dict[str, Any]:
-        """Отозвать у пользователя доступ к разделу."""
-        resolved = await _resolve_user_id(client, user_id=user_id, email=email)
-        await client.request("DELETE", f"/api/users/{resolved}/permissions/{collection}")
-        return {"revoked": True, "user_id": resolved, "collection": collection}
+        resolved = await _resolve_user_id(service, user_id=user_id, email=email)
+        return await service.revoke_access(collection=collection, user_id=resolved)

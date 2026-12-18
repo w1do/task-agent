@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
+import { useT } from '@/i18n'
 
 export interface ConfirmDialogProps {
   open: boolean
@@ -21,13 +22,14 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = 'Подтвердить',
-  cancelLabel = 'Отмена',
+  confirmLabel,
+  cancelLabel,
   destructive = false,
   pending = false,
   onConfirm,
   children,
 }: ConfirmDialogProps) {
+  const t = useT()
   return (
     <Dialog
       open={open}
@@ -37,14 +39,14 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
-            {cancelLabel}
+            {cancelLabel ?? t.dialogs.cancel}
           </Button>
           <Button
             variant={destructive ? 'destructive' : 'default'}
             onClick={onConfirm}
             disabled={pending}
           >
-            {pending ? 'Выполняется…' : confirmLabel}
+            {pending ? t.common.executing : (confirmLabel ?? t.dialogs.confirm)}
           </Button>
         </>
       }

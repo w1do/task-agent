@@ -1,8 +1,7 @@
-"""Read-only audit journal endpoint."""
-
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter
 
@@ -14,7 +13,7 @@ router = APIRouter(tags=["audit"])
 
 
 @router.get("/api/audit")
-def list_audit(
+async def list_audit(
     ctx: Ctx,
     session: SessionDep,
     principal: PrincipalDep,
@@ -27,9 +26,9 @@ def list_audit(
     until: datetime | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> dict:
-    access.require_superadmin(ctx, principal, operation="audit.list")
-    rows, total = audit_service.list_entries(
+) -> dict[str, Any]:
+    await access.require_superadmin(ctx, principal, operation="audit.list")
+    rows, total = await audit_service.list_entries(
         session,
         limit=min(max(limit, 1), 200),
         offset=max(offset, 0),

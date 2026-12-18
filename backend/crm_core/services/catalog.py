@@ -1,22 +1,27 @@
-"""Auto-catalog of collections, fields and field modules generated from metadata."""
-
 from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import API_VERSION, CORE_VERSION
 from ..context import AppContext
 from ..models import utcnow
 from ..security import Principal
+from . import access, relations
 from . import collections as collections_service
 
 
-def build_catalog(session: Session, ctx: AppContext, principal: Principal) -> dict[str, Any]:
+async def build_catalog(session: AsyncSession, ctx: AppContext, principal: Principal) -> dict[str, Any]:
     registry = ctx.registry
     collections = []
-    for collection in collections_service.list_collections(session, principal):
+    for collection in await collections_service.list_collections(session, principal):
+        allowed_fields = await access.allowed_fields(
+            session,
+            principal,
+            collection,
+            write=False,
+        )
         collections.append(
             {
                 "slug": collection.slug,
@@ -32,8 +37,11 @@ def build_catalog(session: Session, ctx: AppContext, principal: Principal) -> di
                         "required": field.required,
                         "order": field.order,
                         "config": field.config or {},
+                        "ui_schema": registry.ui_schema(field.type, field.config or {}),
+                        "read_only": field.type in relations.READ_ONLY_TYPES,
                     }
                     for field in sorted(collection.fields, key=lambda item: (item.order, item.key))
+                    if allowed_fields is None or field.key in allowed_fields
                 ],
             },
         )
@@ -54,6 +62,11 @@ def build_catalog(session: Session, ctx: AppContext, principal: Principal) -> di
                     "core_compat": module.manifest.core_compat,
                     "config_schema": module.manifest.config_schema,
                     "value_schema": module.manifest.value_schema,
+                    "ui_schema": (
+                        module.manifest.ui_schema.model_dump()
+                        if module.manifest.ui_schema is not None
+                        else None
+                    ),
                 },
             )
         modules.append(entry)
@@ -103,16 +116,25 @@ def render_markdown(catalog: dict[str, Any]) -> str:
             lines.append("")
         lines.append(f"Версия схемы: {collection['schema_version']}")
         lines.append("")
-        lines.append("| Поле | Подпись | Тип | Обязательное | Порядок |")
-        lines.append("| --- | --- | --- | --- | --- |")
+        lines.append(
+            "| Поле | Подпись | Тип | Виджет | Обязательное | Порядок | Настройки |",
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
         for field in collection["fields"]:
+            settings = field.get("config") or {}
+            settings_text = ", ".join(
+                f"{key}={value}" for key, value in sorted(settings.items())
+            ) or "—"
+            ui_schema = field.get("ui_schema") or {}
             lines.append(
-                "| {key} | {label} | {type} | {required} | {order} |".format(
+                "| {key} | {label} | {type} | {widget} | {required} | {order} | {settings} |".format(
                     key=field["key"],
                     label=field["label"],
                     type=field["type"],
+                    widget=ui_schema.get("widget") or "—",
                     required="да" if field["required"] else "нет",
                     order=field["order"],
+                    settings=settings_text,
                 ),
             )
         lines.append("")

@@ -13,12 +13,20 @@ import { SettingsPage } from '@/pages/SettingsPage'
 import { UsersPage } from '@/pages/UsersPage'
 import { CollectionBuilderPage } from '@/pages/admin/CollectionBuilderPage'
 import { CollectionsAdminPage } from '@/pages/admin/CollectionsAdminPage'
+import { useT } from '@/i18n'
+
+function NotFoundPage() {
+  const t = useT()
+  return (
+    <main className="p-8 text-center text-sm text-muted-foreground">
+      <h1>{t.app.notFound}</h1>
+    </main>
+  )
+}
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
-  notFoundComponent: () => (
-    <div className="p-8 text-center text-sm text-muted-foreground">Страница не найдена</div>
-  ),
+  notFoundComponent: NotFoundPage,
 })
 
 const loginRoute = createRoute({
@@ -47,6 +55,7 @@ function SectionRouteComponent() {
 const sectionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/c/$slug',
+  validateSearch: (search: Record<string, unknown>): Record<string, unknown> => search,
   component: SectionRouteComponent,
 })
 

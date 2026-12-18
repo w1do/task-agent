@@ -1,5 +1,3 @@
-"""Skill package CLI: build output parity with ``list-tools`` and ``check`` exit codes."""
-
 from __future__ import annotations
 
 import json

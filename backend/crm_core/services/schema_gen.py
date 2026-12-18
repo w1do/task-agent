@@ -1,18 +1,19 @@
-"""Deterministic heuristic generation of a collection draft from a text prompt."""
-
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..context import AppContext
 from ..errors import ValidationError
 from ..models import Collection
 from ..security import Principal
 from . import drafts as drafts_service
+
+if TYPE_CHECKING:
+    from ..models import Draft
 
 _TRANSLIT = {
     "а": "a",
@@ -197,7 +198,6 @@ def detect_fields(prompt: str) -> list[dict[str, Any]]:
 
 
 def _prefix_name(prompt: str) -> str | None:
-    """Имя из заголовка «Сделки: поля...» — когда в запросе нет слова «коллекция»."""
     match = _PREFIX_NAME_RE.match(prompt)
     if match is None:
         return None
@@ -262,19 +262,19 @@ def generate_operations(prompt: str, existing_slugs: set[str]) -> list[dict[str,
     ]
 
 
-def generate_draft(
-    session: Session,
+async def generate_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     prompt: str,
     *,
     idempotency_key: str | None = None,
-):  # noqa: ANN201 - returns Draft
+) -> Draft:
     if not prompt or not prompt.strip():
         raise ValidationError("Текстовый запрос не может быть пустым", details={"field": "prompt"})
-    existing = set(session.scalars(select(Collection.slug)).all())
+    existing = set((await session.scalars(select(Collection.slug))).all())
     operations = generate_operations(prompt, existing)
-    return drafts_service.create_draft(
+    return await drafts_service.create_draft(
         session,
         ctx,
         principal,

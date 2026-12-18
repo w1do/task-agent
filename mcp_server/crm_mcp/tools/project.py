@@ -1,5 +1,3 @@
-"""Project navigation tools: describe the project, search docs and read the catalog."""
-
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -9,9 +7,9 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from ..config import REPO_ROOT
-from ..core_client import CoreClient
 from ..errors import error_code
 from ..rules import SAFE_CHANGE_RULES
+from ..service.base import CrmService
 from ..version import SUPPORTED_CORE
 
 DOCS_DIR = REPO_ROOT / "docs"
@@ -25,7 +23,6 @@ def _trim(text: str, limit: int = 300) -> str:
 
 
 def _local_documents() -> list[tuple[str, str]]:
-    """Read ``AGENTS.md`` and ``docs/*.md``; a missing or empty ``docs/`` yields fewer sources."""
     paths = [AGENTS_FILE]
     if DOCS_DIR.is_dir():
         paths.extend(sorted(DOCS_DIR.rglob("*.md")))
@@ -40,25 +37,40 @@ def _local_documents() -> list[tuple[str, str]]:
     return documents
 
 
-async def _catalog_document(client: CoreClient) -> tuple[tuple[str, str] | None, str | None]:
+async def _catalog_document(service: CrmService) -> tuple[tuple[str, str] | None, str | None]:
     try:
-        text = await client.request("GET", "/api/catalog.md", expect="text")
+        payload = await service.get_catalog(markdown=True)
     except ToolError as exc:
         return None, error_code(exc)
+    text = str(payload.get("markdown", ""))
     return (CATALOG_SOURCE, text), None
 
 
-def register(mcp: FastMCP, client: CoreClient) -> None:
-    @mcp.tool()
+def register(mcp: FastMCP, service: CrmService) -> None:
+    @mcp.tool(
+        description=(
+            'Кто выполняет запрос: тип актора, ключ и его scopes; для ключа агента возвращает '
+            'перечень разрешённых операций.'
+        ),
+    )
+    async def whoami() -> dict[str, Any]:
+        return await service.whoami()
+
+    @mcp.tool(
+        description=(
+            'Описание проекта: версия ядра, коллекции, модули полей, настройки и правила '
+            'изменений.'
+        ),
+    )
     async def describe_project() -> dict[str, Any]:
-        """Описание проекта: версия ядра, коллекции, модули полей, настройки и правила изменений."""
-        meta = await client.request("GET", "/api/meta")
-        collections = await client.request("GET", "/api/collections")
-        modules = await client.request("GET", "/api/modules")
-        settings = await client.request("GET", "/api/settings")
+        meta = await service.meta()
+        collections = await service.list_collections(cursor=None, limit=200)
+        modules = await service.list_modules()
+        settings = await service.get_settings()
         return {
+            "mode": service.mode,
             "core": {
-                "url": client.base_url,
+                "url": service.core_url,
                 "version": meta.get("core_version"),
                 "api_version": meta.get("api_version"),
                 "supported_core": SUPPORTED_CORE,
@@ -87,18 +99,19 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             },
         }
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Поиск по документации проекта (docs/*.md, AGENTS.md) и каталогу ядра.
+
+        Если документации нет (например, сервис развёрнут без репозитория), возвращается пустой
+        список совпадений без ошибки.
+        """,
+    )
     async def search_docs(
         query: Annotated[str, Field(description="Строка поиска (без учёта регистра)")],
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
     ) -> dict[str, Any]:
-        """Поиск по документации проекта (docs/*.md, AGENTS.md) и каталогу ядра.
-
-        Если документации нет (например, сервис развёрнут без репозитория), возвращается пустой
-        список совпадений без ошибки.
-        """
         documents = _local_documents()
-        catalog, catalog_error = await _catalog_document(client)
+        catalog, catalog_error = await _catalog_document(service)
         if catalog is not None:
             documents.append(catalog)
         needle = query.strip().lower()
@@ -119,9 +132,8 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             "catalog_error": catalog_error,
         }
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Автокаталог коллекций, полей и модулей, собранный ядром из метаданных.""",
+    )
     async def get_catalog(markdown: bool = False) -> dict[str, Any]:
-        """Автокаталог коллекций, полей и модулей, собранный ядром из метаданных."""
-        if markdown:
-            return {"markdown": await client.request("GET", "/api/catalog.md", expect="text")}
-        return {"catalog": await client.request("GET", "/api/catalog")}
+        return await service.get_catalog(markdown=markdown)

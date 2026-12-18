@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import {
   auditApi,
@@ -46,6 +46,17 @@ export function useRecords(slug: string, query: RecordQuery) {
     queryFn: () => recordsApi.list(slug, query),
     enabled: Boolean(slug),
     placeholderData: (previous) => previous,
+  })
+}
+
+export function useInfiniteRecords(slug: string, query: RecordQuery) {
+  return useInfiniteQuery({
+    queryKey: ['records', slug, 'infinite', query],
+    queryFn: ({ pageParam }) =>
+      recordsApi.list(slug, { ...query, cursor: pageParam ?? undefined }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled: Boolean(slug),
   })
 }
 

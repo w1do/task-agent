@@ -4,14 +4,14 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const alertVariants = cva(
-  'relative w-full rounded-lg border px-4 py-3 text-sm [&>h5]:mb-1 [&>h5]:font-medium',
+  'relative w-full rounded-lg border px-4 py-3 text-sm',
   {
     variants: {
       variant: {
         default: 'bg-background text-foreground',
-        destructive: 'border-destructive/50 bg-destructive/10 text-destructive',
-        warning: 'border-amber-300 bg-amber-50 text-amber-900',
-        success: 'border-emerald-300 bg-emerald-50 text-emerald-900',
+        destructive: 'border-destructive/40 bg-destructive/10 text-destructive',
+        warning: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
+        success: 'border-primary/30 bg-primary/10 text-primary',
       },
     },
     defaultVariants: {
@@ -33,8 +33,10 @@ const Alert = React.forwardRef<
 ))
 Alert.displayName = 'Alert'
 
-const AlertTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTMLHeadingElement>>(
-  ({ className, ...props }, ref) => <h5 ref={ref} className={cn('font-medium', className)} {...props} />,
+const AlertTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLParagraphElement>>(
+  ({ className, ...props }, ref) => (
+    <p ref={ref} className={cn('mb-1 font-medium', className)} {...props} />
+  ),
 )
 AlertTitle.displayName = 'AlertTitle'
 

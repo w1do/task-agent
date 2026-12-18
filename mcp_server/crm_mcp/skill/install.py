@@ -1,5 +1,3 @@
-"""Install or update the skill package into an agent skills directory, atomically."""
-
 from __future__ import annotations
 
 import json
@@ -45,7 +43,6 @@ class InstallResult:
 
 
 def resolve_target(agent: str, scope: str, dest: str | None) -> Path:
-    """Map ``--agent``/``--scope`` to the installation directory."""
     if agent not in AGENTS:
         raise SkillPackageInvalid(
             f"Неизвестный агент: {agent}",
@@ -75,7 +72,6 @@ def resolve_target(agent: str, scope: str, dest: str | None) -> Path:
 
 
 def installed_version(target: Path) -> str | None:
-    """Version of the package already present in ``target`` (``None`` when absent)."""
     manifest_path = target / MANIFEST_FILE
     if not manifest_path.is_file():
         return None
@@ -88,7 +84,6 @@ def installed_version(target: Path) -> str | None:
 
 
 def _atomic_replace(target: Path, manifest: dict[str, Any], files: dict[str, str]) -> None:
-    """Write the package into a sibling temp dir, then swap it in with renames."""
     target.parent.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex
     staging = target.parent / f".{target.name}.new-{token}"
@@ -121,7 +116,6 @@ async def install_package(
     scope: str = "user",
     dest: str | None = None,
 ) -> InstallResult:
-    """Build, validate and atomically install the package for the chosen agent."""
     target = resolve_target(agent, scope, dest)
     manifest = await build_manifest(server)
     report = evaluate(

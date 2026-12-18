@@ -1,9 +1,8 @@
-"""Thin HTTP client over the CRM core API: no business logic lives here."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, overload
+from urllib.parse import unquote
 
 import httpx
 from mcp.server.fastmcp.exceptions import ToolError
@@ -29,8 +28,6 @@ PROBE_TIMEOUT = 5.0
 
 @dataclass
 class CoreStatus:
-    """Result of a live ``GET /api/meta`` probe used by ``/health``."""
-
     reachable: bool
     version: str | None
     compatible: bool
@@ -48,8 +45,6 @@ class CoreStatus:
 
 
 class CoreClient:
-    """Sends every call to the core over HTTP with the agent key header."""
-
     def __init__(
         self,
         settings: Settings,
@@ -61,6 +56,8 @@ class CoreClient:
         api_key = settings.api_key
         if api_key:
             headers[AGENT_KEY_HEADER] = api_key
+        if settings.tenant:
+            headers["X-Tenant"] = settings.tenant
         self._client = httpx.AsyncClient(
             base_url=self._base_url,
             headers=headers,
@@ -83,14 +80,24 @@ class CoreClient:
         *,
         params: Any = None,
         json: Any = None,
+        headers: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> httpx.Response:
+        decoded_path = unquote(path)
+        segments = decoded_path.split("/")
+        if "\\" in decoded_path or any(segment in {".", ".."} for segment in segments):
+            raise_tool_error(
+                "VALIDATION_ERROR",
+                "Недопустимый сегмент пути запроса",
+                {"path": path},
+            )
         try:
             return await self._client.request(
                 method,
                 path,
                 params=params,
                 json=json,
+                headers=headers,
                 timeout=timeout or REQUEST_TIMEOUT,
             )
         except httpx.HTTPError as exc:
@@ -116,10 +123,18 @@ class CoreClient:
         *,
         params: Any = None,
         json: Any = None,
+        headers: dict[str, str] | None = None,
         expect: str = "json",
         timeout: float | None = None,
     ) -> Any:
-        response = await self._send(method, path, params=params, json=json, timeout=timeout)
+        response = await self._send(
+            method,
+            path,
+            params=params,
+            json=json,
+            headers=headers,
+            timeout=timeout,
+        )
         if response.status_code >= 400:
             payload = self._core_error_payload(response)
             if payload is not None:
@@ -142,6 +157,7 @@ class CoreClient:
                 {"status": response.status_code, "path": path},
             )
 
+    @overload
     async def request(
         self,
         method: str,
@@ -149,11 +165,61 @@ class CoreClient:
         *,
         params: Any = None,
         json: Any = None,
+        headers: dict[str, str] | None = None,
+        expect: Literal["json"] = "json",
+    ) -> dict[str, Any]: ...
+
+    @overload
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Any = None,
+        json: Any = None,
+        headers: dict[str, str] | None = None,
+        expect: Literal["text"],
+    ) -> str: ...
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Any = None,
+        json: Any = None,
+        headers: dict[str, str] | None = None,
         expect: str = "json",
     ) -> Any:
-        """Perform a core call after checking version compatibility."""
         await self._ensure_compatible()
-        return await self._call(method, path, params=params, json=json, expect=expect)
+        return await self._call(
+            method,
+            path,
+            params=params,
+            json=json,
+            headers=headers,
+            expect=expect,
+        )
+
+    async def request_bytes(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Any = None,
+    ) -> tuple[bytes, dict[str, str]]:
+        await self._ensure_compatible()
+        response = await self._send(method, path, params=params)
+        if response.status_code >= 400:
+            payload = self._core_error_payload(response)
+            if payload is not None:
+                raise_core_error(payload)
+            raise_tool_error(
+                CORE_ERROR,
+                f"Ядро вернуло HTTP {response.status_code} на {method} {path}",
+                {"status": response.status_code, "path": path},
+            )
+        return response.content, {key.lower(): value for key, value in response.headers.items()}
 
     async def meta(self) -> dict[str, Any]:
         payload = await self._call("GET", "/api/meta", timeout=PROBE_TIMEOUT)
@@ -181,7 +247,6 @@ class CoreClient:
             )
 
     async def probe(self) -> CoreStatus:
-        """Live compatibility check for ``/health``; never raises."""
         try:
             meta = await self.meta()
         except CoreUnavailableError as exc:

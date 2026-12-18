@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { draftsApi, schemaApi } from '@/api'
@@ -8,7 +8,6 @@ import { useCollections } from '@/api/hooks'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { LoadingBlock } from '@/components/LoadingBlock'
 import { PageHeader } from '@/components/PageHeader'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -20,21 +19,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { formatDateTime } from '@/lib/format'
+import { useT } from '@/i18n'
+import { CollectionsTable } from './CollectionsTable'
 
 export function CollectionsAdminPage() {
+  const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const collections = useCollections()
-
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -84,43 +76,43 @@ export function CollectionsAdminPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Коллекции"
-        description="Создание разделов и конструктор полей. Любое изменение сначала попадает в черновик."
+        title={t.admin.collections.title}
+        description={t.admin.collections.description}
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Новая коллекция</CardTitle>
-            <CardDescription>
-              Создаётся через черновик: коллекция и пункт меню. Поля добавите в конструкторе.
-            </CardDescription>
+            <CardTitle>{t.admin.collections.newTitle}</CardTitle>
+            <CardDescription>{t.admin.collections.newDescription}</CardDescription>
           </CardHeader>
           <CardContent>
             <form className="grid gap-3" onSubmit={handleCreate}>
               <div className="grid gap-1.5">
-                <Label htmlFor="collection-slug">Код раздела (slug)</Label>
+                <Label htmlFor="collection-slug">{t.admin.collections.slugLabel}</Label>
                 <Input
                   id="collection-slug"
                   required
                   pattern="[a-z][a-z0-9-]*"
-                  placeholder="deals"
+                  placeholder={t.admin.collections.slugPlaceholder}
                   value={slug}
                   onChange={(event) => setSlug(event.target.value)}
                 />
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="collection-name">Название</Label>
+                <Label htmlFor="collection-name">{t.admin.collections.nameLabel}</Label>
                 <Input
                   id="collection-name"
                   required
-                  placeholder="Сделки"
+                  placeholder={t.admin.collections.namePlaceholder}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="collection-description">Описание</Label>
+                <Label htmlFor="collection-description">
+                  {t.admin.collections.descriptionLabel}
+                </Label>
                 <Textarea
                   id="collection-description"
                   value={description}
@@ -128,10 +120,12 @@ export function CollectionsAdminPage() {
                 />
               </div>
               <Button type="submit" disabled={createDraft.isPending}>
-                {createDraft.isPending ? 'Создание черновика…' : 'Создать черновик'}
+                {createDraft.isPending
+                  ? t.admin.collections.creatingDraft
+                  : t.admin.collections.createDraft}
               </Button>
               {createDraft.error ? (
-                <ErrorAlert error={createDraft.error} title="Не удалось создать черновик" />
+                <ErrorAlert error={createDraft.error} title={t.admin.collections.createError} />
               ) : null}
             </form>
           </CardContent>
@@ -139,10 +133,8 @@ export function CollectionsAdminPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Генерация по тексту</CardTitle>
-            <CardDescription>
-              Опишите раздел словами — ядро соберёт черновик схемы для проверки.
-            </CardDescription>
+            <CardTitle>{t.admin.collections.generateTitle}</CardTitle>
+            <CardDescription>{t.admin.collections.generateDescription}</CardDescription>
           </CardHeader>
           <CardContent>
             <form
@@ -153,77 +145,40 @@ export function CollectionsAdminPage() {
               }}
             >
               <div className="grid gap-1.5">
-                <Label htmlFor="schema-prompt">Описание раздела</Label>
+                <Label htmlFor="schema-prompt">{t.admin.collections.promptLabel}</Label>
                 <Textarea
                   id="schema-prompt"
                   required
                   className="min-h-[120px]"
-                  placeholder="Создай раздел «Заказы» с полями: телефон, сумма, статус: новый, в работе, готов"
+                  placeholder={t.admin.collections.promptPlaceholder}
                   value={prompt}
                   onChange={(event) => setPrompt(event.target.value)}
                 />
               </div>
-              <Button type="submit" variant="secondary" disabled={generate.isPending || prompt.trim() === ''}>
-                {generate.isPending ? 'Генерация…' : 'Сгенерировать черновик'}
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={generate.isPending || prompt.trim() === ''}
+              >
+                {generate.isPending
+                  ? t.admin.collections.generating
+                  : t.admin.collections.generateSubmit}
               </Button>
               {generate.error ? (
-                <ErrorAlert error={generate.error} title="Не удалось сгенерировать схему" />
+                <ErrorAlert error={generate.error} title={t.admin.collections.generateError} />
               ) : null}
             </form>
           </CardContent>
         </Card>
       </div>
 
-      {collections.error ? <ErrorAlert error={collections.error} title="Не удалось загрузить коллекции" /> : null}
+      {collections.error ? (
+        <ErrorAlert error={collections.error} title={t.admin.collections.loadError} />
+      ) : null}
       {collections.isLoading ? (
         <LoadingBlock />
       ) : (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Раздел</TableHead>
-                  <TableHead>Slug</TableHead>
-                  <TableHead>Полей</TableHead>
-                  <TableHead>Версия</TableHead>
-                  <TableHead>Обновлена</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {collections.data?.items.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
-                      Коллекций нет
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  collections.data?.items.map((collection) => (
-                    <TableRow key={collection.id}>
-                      <TableCell className="font-medium">{collection.name}</TableCell>
-                      <TableCell className="font-mono text-xs">{collection.slug}</TableCell>
-                      <TableCell>{collection.fields.length}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">v{collection.schema_version}</Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">{formatDateTime(collection.updated_at)}</TableCell>
-                      <TableCell className="text-right">
-                        <Link
-                          to="/admin/collections/$slug"
-                          params={{ slug: collection.slug }}
-                          className="text-sm text-primary hover:underline"
-                        >
-                          Конструктор и версии
-                        </Link>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <CollectionsTable collections={collections.data?.items ?? []} />
       )}
     </div>
   )

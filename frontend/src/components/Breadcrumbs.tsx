@@ -1,13 +1,15 @@
 import { Link } from '@tanstack/react-router'
 
 import type { Breadcrumb } from '@/api'
+import { useT } from '@/i18n'
 
 export function Breadcrumbs({ items }: { items: Breadcrumb[] }) {
+  const t = useT()
   if (items.length === 0) {
     return null
   }
   return (
-    <nav aria-label="Хлебные крошки">
+    <nav aria-label={t.a11y.breadcrumbs}>
       <ol className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
         {items.map((item, index) => {
           const isLast = index === items.length - 1

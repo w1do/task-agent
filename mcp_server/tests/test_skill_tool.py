@@ -1,5 +1,3 @@
-"""MCP tool ``check_skill_compatibility``: same verdict as ``crm-mcp skill check``."""
-
 from __future__ import annotations
 
 import pytest

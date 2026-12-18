@@ -1,27 +1,33 @@
-"""Per-application runtime container (settings, engine, module registry)."""
-
 from __future__ import annotations
 
-from dataclasses import dataclass
+import queue
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from .config import Settings, normalize_database_url
-from .db import create_engine_for_url, create_session_factory
+from .db import create_async_engine_for_url, create_session_factory
 from .fields.registry import ModuleRegistry
+from .http_security import InMemoryRateLimiter, RateLimiter
+
+if TYPE_CHECKING:
+    from .modules_registry import ModuleSpec
 
 
 @dataclass
 class AppContext:
     settings: Settings
-    engine: Engine
-    session_factory: sessionmaker[Session]
+    engine: AsyncEngine
+    session_factory: async_sessionmaker[AsyncSession]
     registry: ModuleRegistry
+    rate_limiter: RateLimiter = field(default_factory=InMemoryRateLimiter)
+    migration_queue: queue.Queue[int] = field(default_factory=queue.Queue)
+    app_modules: tuple[ModuleSpec, ...] = ()
 
     @classmethod
     def build(cls, settings: Settings) -> AppContext:
-        engine = create_engine_for_url(normalize_database_url(settings.database_url))
+        engine = create_async_engine_for_url(normalize_database_url(settings.database_url))
         return cls(
             settings=settings,
             engine=engine,

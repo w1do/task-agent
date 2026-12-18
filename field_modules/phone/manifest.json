@@ -8,10 +8,36 @@
   "config_schema": {
     "type": "object",
     "properties": {
-      "default_country_code": { "type": "string", "pattern": "^[0-9]{1,3}$" }
+      "default_country_code": {
+        "type": "string",
+        "pattern": "^[0-9]{1,3}$"
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
     },
     "additionalProperties": false
   },
-  "value_schema": { "type": ["string", "null"] },
+  "value_schema": {
+    "type": [
+      "string",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "phone",
+    "props": {},
+    "list_cell": "text",
+    "filter": "text"
+  },
   "migrations": []
 }

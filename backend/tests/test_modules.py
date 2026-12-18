@@ -1,5 +1,3 @@
-"""Field module registry: catalog scanning, rejection and registration."""
-
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -107,14 +105,20 @@ def test_module_rescan_and_register_new_module(tmp_path):
             ),
             manifest_extra={"value_schema": {"type": ["integer", "null"]}},
         )
-        response = client.post("/api/modules/rescan", headers=agent_headers())
+        unconfirmed = client.post("/api/modules/rescan", headers=agent_headers())
+        assert unconfirmed.status_code == 409
+        response = client.post("/api/modules/rescan?confirm=true", headers=agent_headers())
         assert response.status_code == 200
         assert any(
-            module["name"] == "rating" and module["status"] == "active"
+            module["name"] == "rating" and module["status"] == "untrusted_changed"
             for module in response.json()["modules"]
         )
 
-        response = client.post("/api/modules/rating/register", headers=agent_headers())
+        trusted = client.post("/api/modules/rating/trust?confirm=true", headers=agent_headers())
+        assert trusted.status_code == 200
+        assert trusted.json()["status"] == "active"
+
+        response = client.post("/api/modules/rating/register?confirm=true", headers=agent_headers())
         assert response.status_code == 200
         assert response.json()["name"] == "rating"
 

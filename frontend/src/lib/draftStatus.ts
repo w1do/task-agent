@@ -1,4 +1,6 @@
 import type { DraftStatus } from '@/api'
+import { getDictionary, getStoredLocale } from '@/i18n/locale'
+import type { UiStrings } from '@/i18n/ru'
 
 export const DRAFT_STATUS_VARIANTS: Record<
   string,
@@ -10,19 +12,12 @@ export const DRAFT_STATUS_VARIANTS: Record<
   rejected: 'secondary',
 }
 
-export function draftStatusLabel(status: DraftStatus): string {
-  switch (status) {
-    case 'pending':
-      return 'Ожидает'
-    case 'invalid':
-      return 'Невалидный'
-    case 'applied':
-      return 'Применён'
-    case 'rejected':
-      return 'Отклонён'
-    default:
-      return status
-  }
+export function draftStatusLabel(
+  status: DraftStatus,
+  dictionary: UiStrings = getDictionary(getStoredLocale()),
+): string {
+  const statuses = dictionary.draft.statuses as Record<string, string>
+  return statuses[status] ?? status
 }
 
 export const CLASSIFICATION_VARIANTS: Record<
@@ -34,15 +29,10 @@ export const CLASSIFICATION_VARIANTS: Record<
   invalid: 'warning',
 }
 
-export function classificationLabel(classification: string): string {
-  switch (classification) {
-    case 'additive':
-      return 'аддитивные изменения'
-    case 'destructive':
-      return 'деструктивные изменения'
-    case 'invalid':
-      return 'невалидный черновик'
-    default:
-      return classification
-  }
+export function classificationLabel(
+  classification: string,
+  dictionary: UiStrings = getDictionary(getStoredLocale()),
+): string {
+  const classifications = dictionary.draft.classifications as Record<string, string>
+  return classifications[classification] ?? classification
 }

@@ -1,5 +1,3 @@
-"""Incoming client authentication by the static agent key from ENV."""
-
 from __future__ import annotations
 
 import hmac
@@ -15,12 +13,6 @@ PUBLIC_PATHS = frozenset({"/health"})
 
 
 class AgentKeyMiddleware:
-    """Reject requests without ``X-CRM-Agent-Key`` or ``Authorization: Bearer <key>``.
-
-    The comparison uses ``hmac.compare_digest`` and neither the expected key nor the
-    presented one is ever logged or echoed back.
-    """
-
     def __init__(self, app: ASGIApp, api_key: str) -> None:
         self.app = app
         self._expected = api_key.encode("utf-8")

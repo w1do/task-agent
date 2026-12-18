@@ -8,11 +8,35 @@
   "config_schema": {
     "type": "object",
     "properties": {
-      "multiline": { "type": "boolean" },
-      "max_length": { "type": "integer", "minimum": 1 }
+      "multiline": {
+        "type": "boolean"
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
     },
     "additionalProperties": false
   },
-  "value_schema": { "type": ["string", "null"] },
+  "value_schema": {
+    "type": [
+      "string",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "text",
+    "props": {},
+    "list_cell": "text",
+    "filter": "text"
+  },
   "migrations": []
 }

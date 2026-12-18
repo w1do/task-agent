@@ -1,5 +1,3 @@
-"""Unit tests for the supported core version range."""
-
 from __future__ import annotations
 
 import pytest

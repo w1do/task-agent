@@ -1,5 +1,3 @@
-"""Semver rules for skill packages: same major, and for major 0 also the same minor."""
-
 from __future__ import annotations
 
 import pytest

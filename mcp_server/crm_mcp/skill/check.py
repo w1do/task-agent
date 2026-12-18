@@ -1,5 +1,3 @@
-"""Check a built or installed skill package against the live server and core."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -40,7 +38,6 @@ class CheckResult:
 
 
 async def check_package(settings: Settings, path: str | Path | None = None) -> CheckResult:
-    """Read ``manifest.json`` and compare it with the running MCP server and its core."""
     package_path = Path(path).expanduser() if path is not None else package_dir(settings)
     manifest = read_manifest(package_path)
     environment = await probe_environment(settings)

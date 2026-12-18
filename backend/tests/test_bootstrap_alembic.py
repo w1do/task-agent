@@ -1,6 +1,6 @@
-"""Superadmin bootstrap and the initial Alembic migration."""
-
 from __future__ import annotations
+
+import asyncio
 
 from alembic.config import Config
 from sqlalchemy import create_engine, func, inspect, select
@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, func, inspect, select
 from alembic import command
 from crm_core.config import BACKEND_DIR
 from crm_core.context import AppContext
-from crm_core.db import Base
+from crm_core.db import create_schema
 from crm_core.models import User
 from crm_core.services import auth as auth_service
 
@@ -29,18 +29,23 @@ EXPECTED_TABLES = {
 
 def test_superadmin_bootstrap_is_idempotent(settings):
     ctx = AppContext.build(settings)
-    Base.metadata.create_all(ctx.engine)
-    try:
-        with ctx.session_factory() as session:
-            user, created = auth_service.ensure_superadmin(session, settings)
-            assert created is True
-            same_user, created_again = auth_service.ensure_superadmin(session, settings)
-            assert created_again is False
-            assert same_user.id == user.id
-        with ctx.session_factory() as session:
-            assert session.scalar(select(func.count()).select_from(User)) == 1
-    finally:
-        ctx.engine.dispose()
+
+    async def _check() -> None:
+        await create_schema(ctx.engine)
+        try:
+            async with ctx.session_factory() as session:
+                user, created = await auth_service.ensure_superadmin(session, settings)
+                assert created is True
+                same_user, created_again = await auth_service.ensure_superadmin(session, settings)
+                assert created_again is False
+                assert same_user.id == user.id
+            async with ctx.session_factory() as session:
+                total = await session.scalar(select(func.count()).select_from(User))
+                assert total == 1
+        finally:
+            await ctx.engine.dispose()
+
+    asyncio.run(_check())
 
 
 def test_alembic_upgrade_head_on_clean_sqlite(tmp_path, monkeypatch):

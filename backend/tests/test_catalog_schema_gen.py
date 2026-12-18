@@ -1,5 +1,3 @@
-"""Auto-catalog, CLI export and heuristic schema generation."""
-
 from __future__ import annotations
 
 import json
@@ -105,7 +103,6 @@ def test_schema_generation_from_text_prompt(client):
 
 
 def test_schema_generation_uses_prefix_name_without_collection_keyword(client):
-    """DoD-промпт «Сделки: ...» без слова «коллекция» даёт раздел «Сделки», а не «Новая коллекция»."""
     prompt = "Сделки: название, сумма, статус, телефон клиента"
     response = client.post("/api/schema/generate", json={"prompt": prompt}, headers=agent_headers())
     assert response.status_code == 201, response.text

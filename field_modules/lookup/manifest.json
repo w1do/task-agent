@@ -1,0 +1,62 @@
+{
+  "name": "lookup",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Значение по ссылке",
+  "description": "Значение поля связанной записи, вычисляется при чтении",
+  "input_component": "LookupField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "ref_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "relation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "source_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "lookup_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": {
+    "type": [
+      "string",
+      "number",
+      "integer",
+      "boolean",
+      "object",
+      "array",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "readonly",
+    "props": {},
+    "list_cell": "text",
+    "filter": "text"
+  },
+  "migrations": []
+}

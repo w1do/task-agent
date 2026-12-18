@@ -1,5 +1,3 @@
-"""Structured tool errors: confirmation, core passthrough, core down and version mismatch."""
-
 from __future__ import annotations
 
 import crm_core.api.meta as core_meta
@@ -65,6 +63,55 @@ async def test_destructive_change_requires_confirmation(stack):
     assert applied["applied"] is True
     schema = await stack.call("get_collection_schema", {"slug": "deals"})
     assert "amount" not in {field["key"] for field in schema["fields"]}
+
+
+async def test_remove_field_clears_values_and_rollback_restores_them(stack):
+    draft = (
+        await stack.call(
+            "create_draft",
+            {
+                "operations": [
+                    {
+                        "op": "create_collection",
+                        "slug": "deals",
+                        "name": "Сделки",
+                        "fields": [
+                            {"key": "title", "label": "Название", "type": "text", "required": True},
+                            {"key": "comment", "label": "Комментарий", "type": "text"},
+                        ],
+                    },
+                ],
+            },
+        )
+    )["draft"]
+    await stack.call("apply_draft", {"draft_id": draft["id"]})
+    created = await stack.call(
+        "create_record",
+        {"slug": "deals", "data": {"title": "Сделка", "comment": "важное"}},
+    )
+
+    prepared = await stack.call("remove_field", {"slug": "deals", "key": "comment"})
+    assert prepared["preview"]["classification"] == "destructive"
+    warning = next(
+        item for item in prepared["preview"]["warnings"] if item["code"] == "FIELD_DATA_LOSS"
+    )
+    assert warning["records_with_values"] == 1
+    await stack.call("apply_draft", {"draft_id": prepared["draft"]["id"], "confirm_destructive": True})
+
+    removed = await stack.call("get_record", {"slug": "deals", "record_id": created["id"]})
+    assert "comment" not in removed["data"]
+    audit = await stack.call("get_audit_log", {"operation": "field.remove"})
+    assert audit["items"][0]["details"]["records_affected"] == 1
+
+    rollback = await stack.call("rollback_collection", {"slug": "deals", "version": 1})
+    preview = rollback["preview"]
+    assert any(item["code"] == "ROLLBACK_DATA_RESTORE" for item in preview["warnings"])
+    await stack.call("apply_draft", {"draft_id": rollback["draft"]["id"]})
+
+    restored = await stack.call("get_record", {"slug": "deals", "record_id": created["id"]})
+    assert restored["data"]["comment"] == "важное"
+    rollback_audit = await stack.call("get_audit_log", {"operation": "collection.rollback_data"})
+    assert rollback_audit["items"][0]["details"]["restored_records"] == 1
 
 
 async def test_core_error_is_passed_through(stack):

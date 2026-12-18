@@ -1,5 +1,3 @@
-"""Structured tool errors: ``{"error": {"code", "message", "details"}}`` as JSON."""
-
 from __future__ import annotations
 
 import json
@@ -13,7 +11,7 @@ VERSION_MISMATCH = "VERSION_MISMATCH"
 
 
 class CoreUnavailableError(ToolError):
-    """Network-level failure while talking to the core (mapped to ``CORE_UNAVAILABLE``)."""
+    pass
 
 
 def error_payload(code: str, message: str, details: Any = None) -> dict[str, Any]:
@@ -25,7 +23,6 @@ def dumps(payload: dict[str, Any]) -> str:
 
 
 def raise_tool_error(code: str, message: str, details: Any = None) -> NoReturn:
-    """Abort the tool call with a structured JSON body in the MCP error message."""
     raise ToolError(dumps(error_payload(code, message, details)))
 
 
@@ -34,20 +31,23 @@ def raise_core_unavailable(message: str, details: Any = None) -> NoReturn:
 
 
 def raise_core_error(payload: dict[str, Any]) -> NoReturn:
-    """Re-raise a core error exactly as the core returned it."""
+    error = payload.get("error")
+    if isinstance(error, dict) and error.get("code") == "FORBIDDEN_SCOPE":
+        payload = {
+            **payload,
+            "error": {**error, "code": "forbidden_scope"},
+        }
     raise ToolError(dumps(payload))
 
 
 def error_code(exc: ToolError) -> str:
-    """Extract the machine-readable code from a tool error raised by this module."""
     try:
         payload = json.loads(str(exc))
     except (TypeError, ValueError):
         return CORE_ERROR
     error = payload.get("error") if isinstance(payload, dict) else None
-    if isinstance(error, dict) and isinstance(error.get("code"), str):
-        return error["code"]
-    return CORE_ERROR
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) else CORE_ERROR
 
 
 def error_message(exc: ToolError) -> str:
@@ -56,6 +56,5 @@ def error_message(exc: ToolError) -> str:
     except (TypeError, ValueError):
         return str(exc)
     error = payload.get("error") if isinstance(payload, dict) else None
-    if isinstance(error, dict) and isinstance(error.get("message"), str):
-        return error["message"]
-    return str(exc)
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) else str(exc)

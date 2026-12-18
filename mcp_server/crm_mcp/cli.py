@@ -1,5 +1,3 @@
-"""Command line entrypoint: ``crm-mcp serve``, ``crm-mcp list-tools`` and ``crm-mcp skill``."""
-
 from __future__ import annotations
 
 import argparse
@@ -8,13 +6,16 @@ import json
 import logging
 import sys
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import uvicorn
 
 from .app import CrmServer, build_server
-from .config import MissingApiKey, Settings
-from .core_client import CoreClient, CoreStatus
+from .config import REPO_ROOT, MissingApiKey, Settings
+from .core_client import CoreStatus
+from .mcp_doc import render_mcp_markdown
+from .service import build_service
 from .skill.build import BuildResult, build_package
 from .skill.check import CheckResult, check_package
 from .skill.compat import SkillError
@@ -58,16 +59,26 @@ def main(argv: list[str] | None = None) -> int:
         help="Каталог пакета (по умолчанию CRM_SKILL_DIST_DIR/crm-agent или <repo>/dist/skill/crm-agent)",
     )
 
+    docs = subparsers.add_parser("docs", help="Документация MCP из реестра инструментов")
+    docs_commands = docs.add_subparsers(dest="docs_command", required=True)
+    docs_generate = docs_commands.add_parser("generate", help="Сгенерировать MCP.md")
+    docs_generate.add_argument(
+        "--out",
+        default=None,
+        help="Файл MCP.md (по умолчанию <repo>/MCP.md)",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "serve":
         return _serve(args)
     if args.command == "skill":
         return _skill(args)
+    if args.command == "docs":
+        return _docs(args)
     return _list_tools(args)
 
 
 def _load_settings() -> Settings | None:
-    """Load settings and fail on a missing key without printing any secret."""
     settings = Settings()
     try:
         settings.require_api_key()
@@ -78,7 +89,6 @@ def _load_settings() -> Settings | None:
 
 
 async def _with_server[T](settings: Settings, action: Callable[[CrmServer], Awaitable[T]]) -> T:
-    """Run ``action`` against a short-lived server (its own client and event loop)."""
     server = build_server(settings)
     try:
         return await action(server)
@@ -87,16 +97,14 @@ async def _with_server[T](settings: Settings, action: Callable[[CrmServer], Awai
 
 
 async def _probe_core(settings: Settings) -> CoreStatus:
-    """One-off compatibility probe with its own HTTP client (own event loop)."""
-    client = CoreClient(settings)
+    service = build_service(settings)
     try:
-        return await client.probe()
+        return await service.probe()
     finally:
-        await client.aclose()
+        await service.aclose()
 
 
 def _report_core_state(status: CoreStatus) -> None:
-    """Startup check result: the server always starts, but the mismatch is explicit."""
     if status.reachable and status.compatible:
         logger.info(
             "Ядро ЦРМ %s совместимо с сервером MCP (поддерживается %s)",
@@ -117,7 +125,6 @@ def _report_core_state(status: CoreStatus) -> None:
 
 
 def _rebuild_skill_package(settings: Settings) -> None:
-    """Best-effort skill package rebuild at server start; a failure never stops the server."""
     if not settings.skill_autobuild:
         logger.info("Автосборка skill-пакета отключена (CRM_SKILL_AUTOBUILD)")
         return
@@ -237,3 +244,24 @@ def _print_install(result: InstallResult) -> None:
 
 def _print_check(result: CheckResult) -> None:
     print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+
+
+async def _render_docs() -> str:
+    server = build_server(Settings(mcp_api_key=None, mode="http"))
+    try:
+        tools = await server.mcp.list_tools()
+    finally:
+        await server.aclose()
+    return render_mcp_markdown(tools)
+
+
+def _docs(args: argparse.Namespace) -> int:
+    try:
+        text = asyncio.run(_render_docs())
+    except ValueError as exc:
+        print(f"crm-mcp: {exc}", file=sys.stderr)
+        return 1
+    target = Path(args.out).expanduser() if args.out else REPO_ROOT / "MCP.md"
+    target.write_text(text, encoding="utf-8")
+    print(f"MCP.md сгенерирован: {target}")
+    return 0

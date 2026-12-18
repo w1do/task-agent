@@ -32,3 +32,17 @@ def serialize(value: Any, config: dict[str, Any]) -> Any:
 
 def deserialize(value: Any, config: dict[str, Any]) -> Any:
     return value
+
+
+def migrate_value(old_type: str, new_type: str, value: Any) -> Any:
+    if new_type != "phone":
+        raise ValueError(f"модуль phone не умеет мигрировать в «{new_type}»")
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        raise ValueError("логическое значение не приводится к телефону")
+    if isinstance(value, (int, float)):
+        return str(value)
+    raise ValueError(f"миграция из «{old_type}» в «phone» не поддерживается")

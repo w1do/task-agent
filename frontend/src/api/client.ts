@@ -1,4 +1,5 @@
 import type { ApiErrorEnvelope } from './types'
+import { getDictionary, getStoredLocale } from '@/i18n/locale'
 
 const TOKEN_STORAGE_KEY = 'crm.access_token'
 
@@ -14,14 +15,14 @@ export const tokenStore = {
     try {
       window.localStorage.setItem(TOKEN_STORAGE_KEY, token)
     } catch {
-      // Storage may be unavailable (private mode); the in-memory token still works.
+      return
     }
   },
   clear(): void {
     try {
       window.localStorage.removeItem(TOKEN_STORAGE_KEY)
     } catch {
-      // Ignore storage errors on logout.
+      return
     }
   },
 }
@@ -48,7 +49,6 @@ export class ApiError extends Error {
     this.details = details
   }
 
-  /** Field-level messages from `details.fields` or FastAPI `details.errors`. */
   get fieldErrors(): Record<string, string> {
     const result: Record<string, string> = {}
     const details = this.details
@@ -115,6 +115,7 @@ function buildUrl(path: string, query?: QueryParams): string {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
+  headers['Accept-Language'] = getStoredLocale()
   const token = tokenStore.get()
   if (token) {
     headers.Authorization = `Bearer ${token}`
@@ -137,7 +138,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось связаться с сервером', {
+    throw new ApiError(0, 'NETWORK_ERROR', getDictionary(getStoredLocale()).errors.network, {
       cause: error instanceof Error ? error.message : String(error),
     })
   }
@@ -162,6 +163,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok) {
+    const dictionary = getDictionary(getStoredLocale())
     if (isErrorEnvelope(payload)) {
       throw new ApiError(
         response.status,
@@ -174,8 +176,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       response.status,
       response.status === 401 ? 'UNAUTHORIZED' : 'HTTP_ERROR',
       response.status === 403
-        ? 'Недостаточно прав для выполнения операции'
-        : `Ошибка запроса (${response.status})`,
+        ? dictionary.errors.forbidden
+        : dictionary.errors.http(response.status),
       {},
     )
   }

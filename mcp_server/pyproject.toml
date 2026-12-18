@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "MCP server exposing the data-driven CRM core to agents"
 requires-python = ">=3.12"
 dependencies = [
+    "crm-core",
     "mcp>=1.30,<2",
     "httpx>=0.27",
     "uvicorn>=0.30",
@@ -13,10 +14,10 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "crm-core",
     "pytest",
     "anyio",
     "ruff",
+    "mypy",
 ]
 
 [tool.uv.sources]
@@ -44,3 +45,9 @@ select = ["E", "F", "I", "W", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["crm_mcp"]
+mypy_path = "../backend"
+plugins = ["pydantic.mypy"]

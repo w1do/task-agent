@@ -6,6 +6,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { useI18n } from '@/i18n'
 import { errorMessage } from '@/lib/errors'
 
 export interface DraftActionBarProps {
@@ -17,10 +18,6 @@ export interface DraftActionBarProps {
   disabled?: boolean
 }
 
-/**
- * Apply/reject controls of a draft. Destructive drafts are applied only after an
- * explicit confirmation dialog that sends `confirm_destructive: true`.
- */
 export function DraftActionBar({
   draftId,
   classification,
@@ -29,6 +26,7 @@ export function DraftActionBar({
   reject,
   disabled = false,
 }: DraftActionBarProps) {
+  const { t, locale } = useI18n()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -77,20 +75,20 @@ export function DraftActionBar({
             }
           }}
         >
-          {destructive ? 'Применить с подтверждением' : 'Применить'}
+          {destructive ? t.admin.actionBar.applyWithConfirm : t.admin.actionBar.apply}
         </Button>
         <Button variant="outline" disabled={disabled || pending} onClick={() => setRejectOpen(true)}>
-          Отклонить
+          {t.admin.actionBar.reject}
         </Button>
       </div>
-      {error ? <ErrorAlert error={error} title="Не удалось выполнить действие" /> : null}
+      {error ? <ErrorAlert error={error} title={t.admin.actionBar.actionError} /> : null}
 
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={`Применить деструктивный черновик #${draftId}?`}
-        description="Изменения удалят поля, коллекции или типы полей. Данные могут быть потеряны безвозвратно."
-        confirmLabel="Подтвердить и применить"
+        title={t.admin.actionBar.confirmTitle(draftId)}
+        description={t.admin.actionBar.confirmDescription}
+        confirmLabel={t.admin.actionBar.confirmApply}
         destructive
         pending={pending}
         onConfirm={() => {
@@ -103,36 +101,38 @@ export function DraftActionBar({
               <li key={`${warning.code}-${index}`}>
                 {warning.message}
                 {typeof warning.records_with_values === 'number'
-                  ? ` (записей: ${warning.records_with_values})`
+                  ? t.admin.draftDetail.warningsCount(warning.records_with_values)
                   : null}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">Предупреждений о потере данных нет.</p>
+          <p className="text-sm text-muted-foreground">{t.admin.actionBar.noWarnings}</p>
         )}
       </ConfirmDialog>
 
       <ConfirmDialog
         open={rejectOpen}
         onOpenChange={setRejectOpen}
-        title={`Отклонить черновик #${draftId}?`}
-        confirmLabel="Отклонить"
+        title={t.admin.actionBar.rejectTitle(draftId)}
+        confirmLabel={t.admin.actionBar.rejectConfirm}
         pending={pending}
         onConfirm={() => {
           void runReject()
         }}
       >
         <div className="grid gap-1.5">
-          <Label htmlFor="reject-reason">Причина (необязательно)</Label>
+          <Label htmlFor="reject-reason">{t.admin.actionBar.reasonLabel}</Label>
           <Textarea
             id="reject-reason"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            placeholder="Например: неверные поля"
+            placeholder={t.admin.actionBar.reasonPlaceholder}
           />
         </div>
-        {error ? <p className="text-sm text-destructive">{errorMessage(error)}</p> : null}
+        {error ? (
+          <p className="text-sm text-destructive">{errorMessage(error, locale)}</p>
+        ) : null}
       </ConfirmDialog>
     </div>
   )

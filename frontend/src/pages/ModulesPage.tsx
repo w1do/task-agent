@@ -16,8 +16,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useT } from '@/i18n'
 
 export function ModulesPage() {
+  const t = useT()
   const queryClient = useQueryClient()
   const modules = useModules()
   const rescan = useMutation({
@@ -30,19 +32,21 @@ export function ModulesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Модули полей"
-        description="Каталог модулей FieldModule: манифест, компонент ввода и статус регистрации"
+        title={t.admin.modules.title}
+        description={t.admin.modules.description}
         actions={
           <Button onClick={() => rescan.mutate()} disabled={rescan.isPending}>
-            {rescan.isPending ? 'Сканирование…' : 'Пересканировать каталог'}
+            {rescan.isPending ? t.admin.modules.rescanning : t.admin.modules.rescan}
           </Button>
         }
       />
-      {modules.error ? <ErrorAlert error={modules.error} title="Не удалось загрузить модули" /> : null}
-      {rescan.error ? <ErrorAlert error={rescan.error} title="Ошибка пересканирования" /> : null}
+      {modules.error ? (
+        <ErrorAlert error={modules.error} title={t.admin.modules.loadError} />
+      ) : null}
+      {rescan.error ? <ErrorAlert error={rescan.error} title={t.admin.modules.rescanError} /> : null}
       {rescan.isSuccess ? (
-        <p className="text-sm text-emerald-700">
-          Каталог пересканирован: модулей {rescan.data.modules.length}
+        <p className="text-sm text-primary" role="status">
+          {t.admin.modules.rescanned(rescan.data.modules.length)}
         </p>
       ) : null}
 
@@ -54,29 +58,29 @@ export function ModulesPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Модуль</TableHead>
-                  <TableHead>Заголовок</TableHead>
-                  <TableHead>Версия</TableHead>
-                  <TableHead>Компонент ввода</TableHead>
-                  <TableHead>Статус</TableHead>
-                  <TableHead>Ошибка</TableHead>
+                  <TableHead>{t.admin.modules.module}</TableHead>
+                  <TableHead>{t.admin.modules.titleColumn}</TableHead>
+                  <TableHead>{t.admin.modules.version}</TableHead>
+                  <TableHead>{t.admin.modules.inputComponent}</TableHead>
+                  <TableHead>{t.admin.modules.status}</TableHead>
+                  <TableHead>{t.admin.modules.error}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {modules.data?.modules.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
-                      Модули не найдены
+                      {t.admin.modules.notFound}
                     </TableCell>
                   </TableRow>
                 ) : (
                   modules.data?.modules.map((module) => (
                     <TableRow key={module.name}>
                       <TableCell className="font-mono text-xs">{module.name}</TableCell>
-                      <TableCell>{module.title ?? '—'}</TableCell>
-                      <TableCell>{module.version ?? '—'}</TableCell>
+                      <TableCell>{module.title ?? t.common.none}</TableCell>
+                      <TableCell>{module.version ?? t.common.none}</TableCell>
                       <TableCell className="font-mono text-xs">
-                        {module.input_component ?? '—'}
+                        {module.input_component ?? t.common.none}
                       </TableCell>
                       <TableCell>
                         <Badge variant={module.status === 'active' ? 'success' : 'destructive'}>
@@ -84,7 +88,7 @@ export function ModulesPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-[320px] text-xs text-destructive">
-                        {module.error ?? '—'}
+                        {module.error ?? t.common.none}
                       </TableCell>
                     </TableRow>
                   ))
@@ -96,8 +100,11 @@ export function ModulesPage() {
       )}
       {modules.data ? (
         <p className="text-xs text-muted-foreground">
-          Ядро {modules.data.core_version} · активных модулей: {modules.data.active.length} ·
-          отклонённых: {modules.data.rejected.length}
+          {t.admin.modules.footer(
+            modules.data.core_version,
+            modules.data.active.length,
+            modules.data.rejected.length,
+          )}
         </p>
       ) : null}
     </div>

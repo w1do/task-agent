@@ -1,5 +1,3 @@
-"""Auto mode: the core applies additive drafts immediately and the tool reports it."""
-
 from __future__ import annotations
 
 import pytest

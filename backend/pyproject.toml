@@ -6,19 +6,27 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi",
     "uvicorn",
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg",
+    "aiosqlite",
     "pydantic>=2",
     "pydantic-settings",
     "alembic",
     "pyjwt",
     "psycopg[binary]",
+    "structlog",
+    "cryptography",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.37",
 ]
 
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-asyncio",
     "httpx",
     "ruff",
+    "mypy",
 ]
 
 [project.scripts]
@@ -29,7 +37,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["crm_core"]
+packages = ["crm_core", "crm_domain"]
 
 [tool.uv]
 package = true
@@ -43,3 +51,15 @@ select = ["E", "F", "I", "W", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["pg: интеграционные тесты на PostgreSQL"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["crm_core", "crm_domain"]
+
+[[tool.mypy.overrides]]
+module = ["openpyxl", "openpyxl.*"]
+ignore_missing_imports = true

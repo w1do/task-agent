@@ -1,5 +1,3 @@
-"""Project navigation tools: describe_project, search_docs and get_catalog."""
-
 from __future__ import annotations
 
 import json

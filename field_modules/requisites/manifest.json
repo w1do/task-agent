@@ -8,10 +8,39 @@
   "config_schema": {
     "type": "object",
     "properties": {
-      "org_type": { "type": "string", "enum": ["legal", "ip"] }
+      "org_type": {
+        "type": "string",
+        "enum": [
+          "legal",
+          "ip"
+        ]
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
     },
     "additionalProperties": false
   },
-  "value_schema": { "type": ["object", "null"] },
+  "value_schema": {
+    "type": [
+      "object",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "json",
+    "props": {},
+    "list_cell": "text",
+    "filter": "text"
+  },
   "migrations": []
 }

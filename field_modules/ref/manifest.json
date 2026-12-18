@@ -1,0 +1,57 @@
+{
+  "name": "ref",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Ссылка",
+  "description": "Ссылка на одну запись другой коллекции; хранится идентификатор",
+  "input_component": "RefSelect",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "target_collection": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "on_delete": {
+        "type": "string",
+        "enum": [
+          "restrict",
+          "set_null",
+          "cascade"
+        ]
+      },
+      "unique": {
+        "type": "boolean"
+      },
+      "default": {},
+      "computed": {
+        "type": "string",
+        "minLength": 1
+      },
+      "max_length": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": {
+    "type": [
+      "integer",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "ref",
+    "props": {},
+    "list_cell": "ref",
+    "filter": "ref"
+  },
+  "migrations": []
+}

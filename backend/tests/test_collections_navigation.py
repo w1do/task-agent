@@ -1,5 +1,3 @@
-"""Collection lifecycle, navigation, breadcrumbs and menu references."""
-
 from __future__ import annotations
 
 from helpers import (
@@ -10,6 +8,7 @@ from helpers import (
     make_collection,
     navigation,
     preview_draft,
+    run_async,
 )
 
 DEAL_FIELDS = [
@@ -89,16 +88,17 @@ def test_navigation_reports_dangling_menu_reference_but_keeps_working(client):
     make_collection(client, slug="deals", name="Сделки")
     ctx = client.app.state.ctx
 
-    raw = ctx.engine.raw_connection()
-    try:
-        raw.execute("PRAGMA foreign_keys=OFF")
-        raw.execute(
-            'INSERT INTO menu_items (label, "order", collection_id) VALUES (?, ?, ?)',
-            ("Битый пункт", 0, 9999),
-        )
-        raw.commit()
-    finally:
-        raw.close()
+    async def _seed() -> None:
+        async with ctx.engine.connect() as connection:
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+            await connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            await connection.exec_driver_sql(
+                'INSERT INTO menu_items (tenant_id, label, "order", collection_id) '
+                "VALUES (?, ?, ?, ?)",
+                (1, "Битый пункт", 0, 9999),
+            )
+
+    run_async(_seed())
 
     payload = navigation(client)
     assert [section["slug"] for section in payload["sections"]] == ["deals"]

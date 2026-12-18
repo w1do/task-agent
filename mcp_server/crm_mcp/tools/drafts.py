@@ -1,5 +1,3 @@
-"""Tools for the draft pipeline: generate, create, preview, edit, apply, reject."""
-
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -7,13 +5,18 @@ from typing import Annotated, Any
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from ..core_client import CoreClient
 from ..errors import raise_tool_error
-from .common import compact, create_draft_flow, describe_draft
+from ..service.base import CrmService
+from .common import create_draft_flow, describe_draft
 
 
-def register(mcp: FastMCP, client: CoreClient) -> None:
-    @mcp.tool()
+def register(mcp: FastMCP, service: CrmService) -> None:
+    @mcp.tool(
+        description="""Создать черновик из операций или raw JSON и получить превью.
+
+        Передайте ровно одно из operations/raw. Данные не меняются до apply_draft.
+        """,
+    )
     async def create_draft(
         operations: Annotated[
             list[dict[str, Any]] | None,
@@ -30,10 +33,6 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         idempotency_key: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Создать черновик из операций или raw JSON и получить превью.
-
-        Передайте ровно одно из operations/raw. Данные не меняются до apply_draft.
-        """
         if operations is None and raw is None:
             raise_tool_error(
                 "VALIDATION_ERROR",
@@ -47,7 +46,7 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
                 {"operations": "...", "raw": "..."},
             )
         return await create_draft_flow(
-            client,
+            service,
             operations=operations,
             raw=raw,
             base_version=base_version,
@@ -55,51 +54,66 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             note=note,
         )
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Черновики изменений, новые сверху.""",
+    )
     async def list_drafts(
         status: Annotated[
             str | None,
             Field(description="Фильтр по статусу: pending, invalid, applied, rejected"),
         ] = None,
+        cursor: Annotated[
+            str | None,
+            Field(description="Курсор следующей страницы из next_cursor предыдущего ответа"),
+        ] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
-        offset: Annotated[int, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
-        """Черновики изменений, новые сверху."""
-        params = compact(status=status)
-        params.update({"limit": limit, "offset": offset})
-        return await client.request("GET", "/api/drafts", params=params)
+        return await service.list_drafts(status=status, cursor=cursor, limit=limit)
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Черновик по идентификатору: операции, ошибки, статус и результат.""",
+    )
     async def get_draft(draft_id: int) -> dict[str, Any]:
-        """Черновик по идентификатору: операции, ошибки, статус и результат."""
-        return await client.request("GET", f"/api/drafts/{draft_id}")
+        return await service.get_draft(draft_id)
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Превью черновика: классификация, diff, предупреждения, ошибки и будущая схема.""",
+    )
     async def preview_draft(draft_id: int) -> dict[str, Any]:
-        """Превью черновика: классификация, diff, предупреждения, ошибки и будущая схема."""
-        payload = await client.request("GET", f"/api/drafts/{draft_id}/preview")
+        payload = await service.preview_draft(draft_id)
         draft = payload.get("draft", {}) if isinstance(payload, dict) else {}
-        return await describe_draft(client, draft, preview=payload.get("preview"))
+        return await describe_draft(service, draft, preview=payload.get("preview"))
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Исправить черновик: заменить операции или raw JSON и пересчитать превью.""",
+    )
     async def edit_draft(
         draft_id: int,
         operations: Annotated[list[dict[str, Any]] | None, Field(description="Новый список операций")] = None,
         raw: Annotated[str | None, Field(description="Новый raw JSON с операциями")] = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Исправить черновик: заменить операции или raw JSON и пересчитать превью."""
         if operations is None and raw is None and note is None:
             raise_tool_error(
                 "VALIDATION_ERROR",
                 "Передайте operations, raw или note",
                 {"draft_id": draft_id},
             )
-        body = compact(operations=operations, raw=raw, note=note)
-        draft = await client.request("PATCH", f"/api/drafts/{draft_id}", json=body)
-        return await describe_draft(client, draft)
+        draft = await service.edit_draft(
+            draft_id,
+            operations=operations,
+            raw=raw,
+            note=note,
+        )
+        return await describe_draft(service, draft)
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Применить черновик. Деструктивные изменения требуют confirm_destructive=true.
+
+        Перед деструктивными операциями (удаление поля или коллекции, смена типа поля) ядро снимает
+        снапшот записей затронутой коллекции; смена типа мигрирует значения обработчиком модуля.
+        """,
+    )
     async def apply_draft(
         draft_id: int,
         confirm_destructive: Annotated[
@@ -107,11 +121,9 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             Field(description="Подтверждение деструктивных изменений (удаление, смена типа)"),
         ] = False,
     ) -> dict[str, Any]:
-        """Применить черновик. Деструктивные изменения требуют confirm_destructive=true."""
-        payload = await client.request(
-            "POST",
-            f"/api/drafts/{draft_id}/apply",
-            json={"confirm_destructive": confirm_destructive},
+        payload = await service.apply_draft(
+            draft_id,
+            confirm_destructive=confirm_destructive,
         )
         draft = payload.get("draft", {}) if isinstance(payload, dict) else {}
         return {
@@ -121,28 +133,26 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             "message": "Черновик применён; изменения записаны в журнал аудита и доступны в навигации.",
         }
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Отклонить черновик, не меняя данные.""",
+    )
     async def reject_draft(draft_id: int, reason: str | None = None) -> dict[str, Any]:
-        """Отклонить черновик, не меняя данные."""
-        return await client.request(
-            "POST",
-            f"/api/drafts/{draft_id}/reject",
-            json=compact(reason=reason),
-        )
+        return await service.reject_draft(draft_id, reason=reason)
 
-    @mcp.tool()
+    @mcp.tool(
+        description=(
+            'Сгенерировать черновик коллекции по текстовому запросу (поля, представление, пункт '
+            'меню).\n\n        Результат — черновик и превью; примените его через apply_draft после '
+            'проверки.\n        '
+        ),
+    )
     async def generate_schema_from_text(
         prompt: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """Сгенерировать черновик коллекции по текстовому запросу (поля, представление, пункт меню).
-
-        Результат — черновик и превью; примените его через apply_draft после проверки.
-        """
-        payload = await client.request(
-            "POST",
-            "/api/schema/generate",
-            json=compact(prompt=prompt, idempotency_key=idempotency_key),
+        payload = await service.generate_schema(
+            prompt,
+            idempotency_key=idempotency_key,
         )
         draft = payload.get("draft", {}) if isinstance(payload, dict) else {}
-        return await describe_draft(client, draft, preview=payload.get("preview"))
+        return await describe_draft(service, draft, preview=payload.get("preview"))

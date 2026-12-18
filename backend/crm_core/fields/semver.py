@@ -1,5 +1,3 @@
-"""Minimal semver parsing and range matching (no third-party dependency)."""
-
 from __future__ import annotations
 
 import re
@@ -102,7 +100,6 @@ def is_valid_range(spec: str) -> bool:
 
 
 def satisfies(version: str, spec: str) -> bool:
-    """Check ``version`` against a range such as ``>=0.1.0 <1.0.0`` or ``^0.1.0``."""
     parsed = parse(version)
     cleaned = spec.strip()
     if cleaned in {"", "*"}:

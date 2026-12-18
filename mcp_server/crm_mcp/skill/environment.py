@@ -1,5 +1,3 @@
-"""Live environment of the running MCP server and CRM core used by ``skill check``."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,8 +16,6 @@ WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", ""})
 
 @dataclass(frozen=True)
 class Environment:
-    """Where the live versions were taken from and what they are."""
-
     source: str
     server_version: str
     supported_core: str
@@ -41,7 +37,6 @@ class Environment:
 
 
 def mcp_url(settings: Settings) -> str:
-    """Public URL of the streamable HTTP endpoint, as written into the skill package."""
     return f"http://{settings.host}:{settings.port}/mcp"
 
 
@@ -56,7 +51,24 @@ def _agent_headers(settings: Settings) -> dict[str, str]:
 
 
 async def probe_environment(settings: Settings) -> Environment:
-    """Read versions from MCP ``/health``, falling back to the core's ``/api/meta``."""
+    if settings.mode == "embedded":
+        from ..service import build_service
+
+        service = build_service(settings)
+        try:
+            status = await service.probe()
+            version = status.version if status.reachable else None
+            return Environment(
+                source="embedded",
+                server_version=SERVER_VERSION,
+                supported_core=SUPPORTED_CORE,
+                core_version=version,
+                core_reachable=status.reachable,
+                core_error=status.error,
+                core_url="embedded",
+            )
+        finally:
+            await service.aclose()
     core_url = (settings.core_url or DEFAULT_CORE_URL).rstrip("/")
     async with httpx.AsyncClient(timeout=META_TIMEOUT) as http:
         try:

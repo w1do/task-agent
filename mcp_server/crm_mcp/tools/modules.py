@@ -1,26 +1,54 @@
-"""Tools for the field module registry."""
-
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
-from ..core_client import CoreClient
+from ..service.base import CrmService
 
 
-def register(mcp: FastMCP, client: CoreClient) -> None:
-    @mcp.tool()
+def register(mcp: FastMCP, service: CrmService) -> None:
+    @mcp.tool(
+        description=(
+            'Реестр модулей полей: активные типы полей, версии, конфигурация и отклонённые '
+            'модули.'
+        ),
+    )
     async def list_modules() -> dict[str, Any]:
-        """Реестр модулей полей: активные типы полей, версии, конфигурация и отклонённые модули."""
-        return await client.request("GET", "/api/modules")
+        return await service.list_modules()
 
-    @mcp.tool()
-    async def rescan_modules() -> dict[str, Any]:
-        """Пересканировать каталог модулей полей и обновить реестр в ядре."""
-        return await client.request("POST", "/api/modules/rescan")
+    @mcp.tool(
+        description="""Пересканировать каталог модулей полей и обновить реестр в ядре.""",
+    )
+    async def rescan_modules(
+        confirm: Annotated[
+            bool,
+            Field(description="Подтверждение пересканирования каталога модулей"),
+        ] = False,
+    ) -> dict[str, Any]:
+        return await service.rescan_modules(confirm=confirm)
 
-    @mcp.tool()
-    async def register_module(name: str) -> dict[str, Any]:
-        """Зарегистрировать модуль поля по имени каталога и вернуть его статус."""
-        return await client.request("POST", f"/api/modules/{name}/register")
+    @mcp.tool(
+        description="""Зарегистрировать модуль поля по имени каталога и вернуть его статус.""",
+    )
+    async def register_module(
+        name: str,
+        confirm: Annotated[
+            bool,
+            Field(description="Подтверждение регистрации модуля"),
+        ] = False,
+    ) -> dict[str, Any]:
+        return await service.register_module(name, confirm=confirm)
+
+    @mcp.tool(
+        description="""Подтвердить доверие модулю поля по текущему хэшу файлов.""",
+    )
+    async def trust_module(
+        name: str,
+        confirm: Annotated[
+            bool,
+            Field(description="Подтверждение доверия модулю"),
+        ] = False,
+    ) -> dict[str, Any]:
+        return await service.trust_module(name, confirm=confirm)

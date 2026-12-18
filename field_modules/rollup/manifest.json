@@ -1,0 +1,92 @@
+{
+  "name": "rollup",
+  "version": "1.0.0",
+  "core_compat": ">=0.1.0 <1.0.0",
+  "title": "Агрегат по связям",
+  "description": "Агрегат значений связанных записей, вычисляется при чтении",
+  "input_component": "RollupField",
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "function": {
+        "type": "string",
+        "enum": [
+          "count",
+          "sum",
+          "min",
+          "max",
+          "avg"
+        ]
+      },
+      "field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "source_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "aggregate_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "ref_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "relation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "reverse": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "reverse_field": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "back_ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "target_collection": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    },
+    "additionalProperties": false
+  },
+  "value_schema": {
+    "type": [
+      "number",
+      "null"
+    ]
+  },
+  "ui_schema": {
+    "widget": "readonly",
+    "props": {},
+    "list_cell": "number",
+    "filter": "number"
+  },
+  "migrations": []
+}

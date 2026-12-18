@@ -1,11 +1,10 @@
-"""Navigation, sections and breadcrumbs generated solely from metadata."""
-
 from __future__ import annotations
 
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ..context import AppContext
 from ..models import Collection, MenuItem
@@ -14,11 +13,12 @@ from . import access
 from . import collections as collections_service
 
 
-def build(session: Session, ctx: AppContext, principal: Principal) -> dict[str, Any]:
+async def build(session: AsyncSession, ctx: AppContext, principal: Principal) -> dict[str, Any]:
     registry = ctx.registry
-    collections = {collection.id: collection for collection in session.scalars(select(Collection)).all()}
-    allowed = access.visible_collection_ids(session, principal)
-    flags = access.permission_flags(session, principal)
+    rows = (await session.scalars(select(Collection).options(selectinload(Collection.fields)))).all()
+    collections = {collection.id: collection for collection in rows}
+    allowed = await access.visible_collection_ids(session, principal)
+    flags = await access.permission_flags(session, principal)
 
     def grants(collection_id: int) -> tuple[bool, bool]:
         if flags is None:
@@ -30,7 +30,7 @@ def build(session: Session, ctx: AppContext, principal: Principal) -> dict[str, 
         for collection_id, collection in collections.items()
         if allowed is None or collection_id in allowed
     }
-    items = list(session.scalars(select(MenuItem).order_by(MenuItem.order, MenuItem.id)))
+    items = list(await session.scalars(select(MenuItem).order_by(MenuItem.order, MenuItem.id)))
     warnings: list[dict[str, Any]] = []
 
     nodes: dict[int, dict[str, Any]] = {}
@@ -52,7 +52,6 @@ def build(session: Session, ctx: AppContext, principal: Principal) -> dict[str, 
         if collection is not None:
             can_read, can_write = grants(collection.id)
         else:
-            # A group node carries no data: it is readable because it is rendered.
             can_read, can_write = True, False
         nodes[item.id] = {
             "id": item.id,
@@ -91,13 +90,18 @@ def build(session: Session, ctx: AppContext, principal: Principal) -> dict[str, 
 
     sections = []
     for collection in sorted(visible.values(), key=lambda item: item.name):
+        allowed_fields = await access.allowed_fields(
+            session,
+            principal,
+            collection,
+            write=False,
+        )
         trail = trails.get(collection.slug, [])
         breadcrumbs = [{"label": "Главная", "href": "/", "collection_slug": None}]
         for node in trail:
             breadcrumbs.append(
                 {
                     "label": node["label"],
-                    # Menu groups have no page of their own: the frontend routes them to «Главная».
                     "href": f"/c/{node['collection_slug']}" if node["collection_slug"] else "/",
                     "collection_slug": node["collection_slug"],
                 },
@@ -123,7 +127,9 @@ def build(session: Session, ctx: AppContext, principal: Principal) -> dict[str, 
                 "can_read": can_read,
                 "can_write": can_write,
                 "fields": [
-                    collections_service.serialize_field(field, registry) for field in collection.fields
+                    collections_service.serialize_field(field, registry)
+                    for field in collection.fields
+                    if allowed_fields is None or field.key in allowed_fields
                 ],
                 "breadcrumbs": breadcrumbs,
             },

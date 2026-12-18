@@ -4,7 +4,9 @@ import type { Field } from '@/api'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { Button } from '@/components/ui/button'
 import { FieldInput } from '@/fields'
-import { isApiError, errorMessage } from '@/lib/errors'
+import { useI18n } from '@/i18n'
+import { errorMessage, isApiError } from '@/lib/errors'
+import { buildRecordPayload, initialInputValue, isReadonlyField } from './recordPayload'
 
 export interface RecordFormProps {
   fields: Field[]
@@ -18,28 +20,21 @@ export interface RecordFormProps {
 function initialValues(fields: Field[], initial?: Record<string, unknown>): Record<string, unknown> {
   const values: Record<string, unknown> = {}
   for (const field of fields) {
-    const value = initial?.[field.key]
-    values[field.key] = value === undefined || value === null ? '' : value
+    values[field.key] = initialInputValue(field, initial?.[field.key])
   }
   return values
 }
 
-/**
- * Record form rendered from collection fields. Each control comes from the field
- * module registry; 422 `details.fields` errors are shown next to their inputs.
- */
 export function RecordForm({
   fields,
   initial,
-  submitLabel = 'Сохранить',
+  submitLabel,
   pending = false,
   onSubmit,
   onCancel,
 }: RecordFormProps) {
-  const orderedFields = useMemo(
-    () => [...fields].sort((a, b) => a.order - b.order),
-    [fields],
-  )
+  const { t, locale } = useI18n()
+  const orderedFields = useMemo(() => [...fields].sort((a, b) => a.order - b.order), [fields])
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     initialValues(orderedFields, initial),
   )
@@ -54,10 +49,7 @@ export function RecordForm({
     setSubmitError(null)
     setSubmitting(true)
     try {
-      const payload: Record<string, unknown> = {}
-      for (const field of orderedFields) {
-        payload[field.key] = values[field.key] ?? ''
-      }
+      const payload = buildRecordPayload(orderedFields, values, initial)
       await onSubmit(payload)
     } catch (error) {
       setSubmitError(error)
@@ -69,34 +61,39 @@ export function RecordForm({
   return (
     <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
       {orderedFields.length === 0 ? (
-        <p className="text-sm text-muted-foreground">В коллекции ещё нет полей.</p>
+        <p className="text-sm text-muted-foreground">{t.fields.emptyCollection}</p>
       ) : null}
       <div className="grid gap-4">
-        {orderedFields.map((field) => (
-          <FieldInput
-            key={field.key}
-            field={field}
-            value={values[field.key]}
-            error={fieldErrors[field.key]}
-            disabled={pending || submitting}
-            onChange={(next) => {
-              setValues((current) => ({ ...current, [field.key]: next }))
-            }}
-          />
-        ))}
+        {orderedFields.map((field) => {
+          const readonly = isReadonlyField(field)
+          return (
+            <FieldInput
+              key={field.key}
+              field={field}
+              value={values[field.key]}
+              error={fieldErrors[field.key]}
+              disabled={readonly || pending || submitting}
+              onChange={(next) => {
+                setValues((current) => ({ ...current, [field.key]: next }))
+              }}
+            />
+          )
+        })}
       </div>
-      {submitError && !hasFieldErrors ? <ErrorAlert error={submitError} title="Запись не сохранена" /> : null}
+      {submitError && !hasFieldErrors ? (
+        <ErrorAlert error={submitError} title={t.records.formErrorTitle} />
+      ) : null}
       {submitError && hasFieldErrors ? (
-        <p className="text-sm text-destructive">{errorMessage(submitError)}</p>
+        <p className="text-sm text-destructive">{errorMessage(submitError, locale)}</p>
       ) : null}
       <div className="flex justify-end gap-2">
         {onCancel ? (
           <Button variant="outline" onClick={onCancel} disabled={pending || submitting}>
-            Отмена
+            {t.common.cancel}
           </Button>
         ) : null}
         <Button type="submit" disabled={pending || submitting}>
-          {submitting ? 'Сохранение…' : submitLabel}
+          {submitting ? t.common.saving : (submitLabel ?? t.common.save)}
         </Button>
       </div>
     </form>

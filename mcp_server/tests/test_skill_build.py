@@ -1,5 +1,3 @@
-"""Skill package build: files, metadata, deterministic hash and rebuilds."""
-
 from __future__ import annotations
 
 import json
@@ -134,7 +132,7 @@ async def test_rebuild_changes_hash_after_new_field_module(tmp_path):
     async with open_stack(core_dir, modules_dir=modules) as stack:
         first = await build_package(stack.server, out_dir=tmp_path / "skill-before")
         write_field_module(modules, "rating")
-        await stack.call("rescan_modules")
+        await stack.call("trust_module", {"name": "rating", "confirm": True})
         rebuilt = await build_package(stack.server, out_dir=tmp_path / "skill-after")
 
     assert rebuilt.content_hash != first.content_hash

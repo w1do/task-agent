@@ -1,15 +1,16 @@
-"""Draft mutation pipeline: create, preview, patch, apply, reject and rollback."""
-
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..context import AppContext
 from ..errors import (
@@ -21,30 +22,50 @@ from ..errors import (
     ValidationError,
     VersionConflict,
 )
-from ..models import Collection, CollectionPermission, Draft, Field, MenuItem, Record, utcnow
+from ..models import (
+    Collection,
+    CollectionPermission,
+    CollectionVersion,
+    DataSnapshot,
+    Draft,
+    Field,
+    MenuItem,
+    Record,
+    utcnow,
+)
 from ..security import Principal
-from . import audit
+from . import audit, record_indexes
+from . import migrations as migrations_service
 from . import settings as settings_service
 from . import versions as versions_service
+from . import views as views_service
 from .schema_sim import (
     SimCollection,
+    SimField,
     SimState,
     apply_operations,
     compute_diff,
     compute_warnings,
     load_state,
     normalize_operations,
+    original_for_sim,
+    original_for_slug,
+    try_migrate_value,
 )
 
 COLLECTION_TARGET_OPS = {
     "update_collection",
+    "rename_collection",
     "delete_collection",
     "add_field",
     "update_field",
+    "rename_field",
     "remove_field",
     "set_view",
     "set_permission",
 }
+
+DESTRUCTIVE_SNAPSHOT_KINDS = {"field.remove", "field.type_change", "collection.delete"}
 
 
 @dataclass
@@ -54,6 +75,7 @@ class Preview:
     warnings: list[dict[str, Any]]
     errors: list[dict[str, Any]]
     state: SimState
+    indexes: list[dict[str, Any]]
 
     def to_dict(self) -> dict[str, Any]:
         proposed: dict[str, Any] = {}
@@ -68,8 +90,19 @@ class Preview:
             "diff": self.diff,
             "warnings": self.warnings,
             "errors": self.errors,
+            "indexes": self.indexes,
             "proposed": proposed,
         }
+
+
+@dataclass
+class SnapshotPayload:
+    collection_id: int | None
+    collection_version_id: int | None
+    collection_slug: str
+    version: int
+    operation: str | None
+    records: list[dict[str, Any]]
 
 
 def _canonical(value: Any) -> str:
@@ -107,7 +140,7 @@ def _parse_raw(raw_text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]
     return normalize_operations(candidate)
 
 
-def _target_collections(session: Session, operations: list[dict[str, Any]]) -> list[Collection]:
+async def _target_collections(session: AsyncSession, operations: list[dict[str, Any]]) -> list[Collection]:
     slugs = {
         operation.get("slug")
         for operation in operations
@@ -115,14 +148,19 @@ def _target_collections(session: Session, operations: list[dict[str, Any]]) -> l
     }
     if not slugs:
         return []
-    return list(session.scalars(select(Collection).where(Collection.slug.in_(sorted(slugs)))).all())
+    return list((await session.scalars(select(Collection).where(Collection.slug.in_(sorted(slugs))))).all())
 
 
-def _derive_base_version(session: Session, operations: list[dict[str, Any]]) -> int | None:
-    targets = _target_collections(session, operations)
-    if len(targets) == 1:
-        return targets[0].schema_version
-    return None
+async def _derive_base_versions(
+    session: AsyncSession,
+    operations: list[dict[str, Any]],
+) -> tuple[int | None, dict[str, int] | None]:
+    targets = await _target_collections(session, operations)
+    if not targets:
+        return None, None
+    versions = {collection.slug: collection.schema_version for collection in targets}
+    resolved = targets[0].schema_version if len(targets) == 1 else None
+    return resolved, versions
 
 
 def serialize_draft(draft: Draft) -> dict[str, Any]:
@@ -132,6 +170,8 @@ def serialize_draft(draft: Draft) -> dict[str, Any]:
         "operations": draft.operations or [],
         "raw_text": draft.raw_text,
         "base_version": draft.base_version,
+        "base_versions": draft.base_versions,
+        "rollback_version": draft.rollback_version,
         "collection_id": draft.collection_id,
         "idempotency_key": draft.idempotency_key,
         "errors": draft.errors or [],
@@ -147,15 +187,15 @@ def serialize_draft(draft: Draft) -> dict[str, Any]:
     }
 
 
-def get_draft(session: Session, draft_id: int) -> Draft:
-    draft = session.get(Draft, draft_id)
+async def get_draft(session: AsyncSession, draft_id: int) -> Draft:
+    draft = await session.get(Draft, draft_id)
     if draft is None:
         raise NotFound(f"Черновик {draft_id} не найден", details={"draft_id": draft_id})
     return draft
 
 
-def list_drafts(
-    session: Session,
+async def list_drafts(
+    session: AsyncSession,
     *,
     status: str | None = None,
     limit: int = 50,
@@ -165,18 +205,18 @@ def list_drafts(
     if status:
         statement = statement.where(Draft.status == status)
     statement = statement.order_by(Draft.id.desc()).limit(min(limit, 200)).offset(max(offset, 0))
-    return list(session.scalars(statement).all())
+    return list((await session.scalars(statement)).all())
 
 
-def count_drafts(session: Session, *, status: str | None = None) -> int:
+async def count_drafts(session: AsyncSession, *, status: str | None = None) -> int:
     statement = select(func.count()).select_from(Draft)
     if status:
         statement = statement.where(Draft.status == status)
-    return int(session.scalar(statement) or 0)
+    return int(await session.scalar(statement) or 0)
 
 
-def create_draft(
-    session: Session,
+async def create_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     *,
@@ -186,6 +226,7 @@ def create_draft(
     idempotency_key: str | None = None,
     note: str | None = None,
     auto: bool | None = None,
+    rollback_version: int | None = None,
 ) -> Draft:
     if operations is not None and raw is not None:
         raise ValidationError("Передайте либо operations, либо raw, но не оба сразу")
@@ -199,40 +240,42 @@ def create_draft(
 
     payload_hash = hashlib.sha256(_canonical(payload_repr).encode("utf-8")).hexdigest()
     if idempotency_key is not None:
-        existing = session.scalar(select(Draft).where(Draft.idempotency_key == idempotency_key))
+        existing = await session.scalar(select(Draft).where(Draft.idempotency_key == idempotency_key))
         if existing is not None:
-            if existing.payload_hash == payload_hash:
-                return existing
-            audit.record_failure(
+            return await _resolve_idempotency(
+                session,
                 ctx,
-                actor=principal.actor,
-                operation="draft.create",
-                target=f"draft:{existing.id}",
-                reason="Ключ идемпотентности уже использован с другим payload",
-                details={"code": "IDEMPOTENCY_CONFLICT", "idempotency_key": idempotency_key},
-            )
-            raise IdempotencyConflict(
-                "Ключ идемпотентности уже использован с другим payload",
-                details={
-                    "idempotency_key": idempotency_key,
-                    "existing_draft_id": existing.id,
-                },
+                principal,
+                existing,
+                idempotency_key=idempotency_key,
+                payload_hash=payload_hash,
             )
 
     if not parsed_operations and not errors:
         raise ValidationError("Черновик не содержит операций")
 
-    resolved_base = base_version if base_version is not None else _derive_base_version(
-        session,
-        parsed_operations,
-    )
-    targets = _target_collections(session, parsed_operations)
+    derived_base, derived_versions = await _derive_base_versions(session, parsed_operations)
+    resolved_base: int | None
+    base_versions: dict[str, int] | None
+    if base_version is not None:
+        resolved_base = base_version
+        base_versions = (
+            {slug: base_version for slug in derived_versions}
+            if derived_versions is not None
+            else None
+        )
+    else:
+        resolved_base = derived_base
+        base_versions = derived_versions
+    targets = await _target_collections(session, parsed_operations)
     draft = Draft(
         status="invalid" if errors else "pending",
         operations=parsed_operations,
         raw_text=raw,
         errors=errors,
         base_version=resolved_base,
+        base_versions=base_versions,
+        rollback_version=rollback_version,
         collection_id=targets[0].id if len(targets) == 1 else None,
         idempotency_key=idempotency_key,
         payload_hash=payload_hash,
@@ -241,47 +284,93 @@ def create_draft(
         actor_id=principal.actor_id,
     )
     session.add(draft)
-    session.flush()
-    audit.record(
-        session,
-        actor=principal.actor,
-        operation="draft.create",
-        target=f"draft:{draft.id}",
-        details={
-            "status": draft.status,
-            "operations": len(parsed_operations),
-            "base_version": resolved_base,
-            "errors": [error["code"] for error in errors],
-        },
-    )
-    session.commit()
-    session.refresh(draft)
+    try:
+        await session.flush()
+        audit.record(
+            session,
+            actor=principal.actor,
+            operation="draft.create",
+            target=f"draft:{draft.id}",
+            details={
+                "status": draft.status,
+                "operations": len(parsed_operations),
+                "base_version": resolved_base,
+                "errors": [error["code"] for error in errors],
+            },
+        )
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        if idempotency_key is None:
+            raise
+        existing = await session.scalar(
+            select(Draft).where(Draft.idempotency_key == idempotency_key),
+        )
+        if existing is None:
+            raise
+        return await _resolve_idempotency(
+            session,
+            ctx,
+            principal,
+            existing,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+        )
+    await session.refresh(draft)
 
     if draft.status == "pending":
-        auto_mode = settings_service.get_auto_mode(session, ctx) if auto is None else auto
+        auto_mode = await settings_service.get_auto_mode(session, ctx) if auto is None else auto
         if auto_mode:
-            _auto_apply(session, ctx, principal, draft)
-            session.refresh(draft)
+            await _auto_apply(session, ctx, principal, draft)
+            await session.refresh(draft)
     return draft
 
 
-def _auto_apply(
-    session: Session,
+async def _resolve_idempotency(
+    session: AsyncSession,
+    ctx: AppContext,
+    principal: Principal,
+    existing: Draft,
+    *,
+    idempotency_key: str,
+    payload_hash: str,
+) -> Draft:
+    if existing.payload_hash == payload_hash:
+        return existing
+    await audit.record_failure(
+        ctx,
+        actor=principal.actor,
+        operation="draft.create",
+        target=f"draft:{existing.id}",
+        reason="Ключ идемпотентности уже использован с другим payload",
+        details={"code": "IDEMPOTENCY_CONFLICT", "idempotency_key": idempotency_key},
+    )
+    raise IdempotencyConflict(
+        "Ключ идемпотентности уже использован с другим payload",
+        details={
+            "idempotency_key": idempotency_key,
+            "existing_draft_id": existing.id,
+        },
+    )
+
+
+async def _auto_apply(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     draft: Draft,
 ) -> None:
-    preview = build_preview(session, ctx, draft)
+    preview = await build_preview(session, ctx, draft)
     if preview.classification != "additive" or not preview.diff or preview.errors:
         return
     try:
-        apply_draft(session, ctx, principal, draft.id, confirm_destructive=False, auto=True)
+        await apply_draft(session, ctx, principal, draft.id, confirm_destructive=False, auto=True)
     except CrmError:
-        session.rollback()
+        await session.rollback()
 
 
-def patch_draft(
-    session: Session,
+async def patch_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     draft_id: int,
@@ -290,7 +379,7 @@ def patch_draft(
     raw: str | None = None,
     note: str | None = None,
 ) -> Draft:
-    draft = get_draft(session, draft_id)
+    draft = await get_draft(session, draft_id)
     if draft.status not in {"pending", "invalid"}:
         raise DraftStateConflict(
             f"Черновик в статусе «{draft.status}» нельзя изменить",
@@ -313,9 +402,17 @@ def patch_draft(
         draft.payload_hash = hashlib.sha256(
             _canonical({"operations": parsed_operations}).encode("utf-8"),
         ).hexdigest()
+        derived_base, derived_versions = await _derive_base_versions(session, parsed_operations)
         if draft.base_version is None:
-            draft.base_version = _derive_base_version(session, parsed_operations)
-        targets = _target_collections(session, parsed_operations)
+            draft.base_version = derived_base
+        if draft.base_versions is None:
+            draft.base_versions = derived_versions
+        elif derived_versions is not None:
+            merged_versions = dict(draft.base_versions)
+            for slug, version in derived_versions.items():
+                merged_versions.setdefault(slug, version)
+            draft.base_versions = merged_versions
+        targets = await _target_collections(session, parsed_operations)
         draft.collection_id = targets[0].id if len(targets) == 1 else None
     if note is not None:
         draft.note = note
@@ -326,20 +423,20 @@ def patch_draft(
         target=f"draft:{draft.id}",
         details={"status": draft.status, "operations": len(draft.operations or [])},
     )
-    session.commit()
-    session.refresh(draft)
+    await session.commit()
+    await session.refresh(draft)
     return draft
 
 
-def reject_draft(
-    session: Session,
+async def reject_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     draft_id: int,
     *,
     reason: str | None = None,
 ) -> Draft:
-    draft = get_draft(session, draft_id)
+    draft = await get_draft(session, draft_id)
     if draft.status == "applied":
         raise DraftStateConflict(
             "Применённый черновик нельзя отклонить",
@@ -356,18 +453,18 @@ def reject_draft(
         target=f"draft:{draft.id}",
         reason=reason,
     )
-    session.commit()
-    session.refresh(draft)
+    await session.commit()
+    await session.refresh(draft)
     return draft
 
 
-def build_preview(session: Session, ctx: AppContext, draft: Draft) -> Preview:
-    state = load_state(session)
+async def build_preview(session: AsyncSession, ctx: AppContext, draft: Draft) -> Preview:
+    state = await load_state(session)
     structural_errors = [dict(error) for error in (draft.errors or [])]
     errors = apply_operations(state, ctx, draft.operations or [])
     all_errors = [*structural_errors, *errors]
     diff = compute_diff(state)
-    warnings = compute_warnings(session, ctx, state, diff)
+    warnings = await compute_warnings(session, ctx, state, diff, draft)
     if all_errors:
         classification = "invalid"
     elif any(change["destructive"] for change in diff):
@@ -380,16 +477,69 @@ def build_preview(session: Session, ctx: AppContext, draft: Draft) -> Preview:
         warnings=warnings,
         errors=all_errors,
         state=state,
+        indexes=_preview_index_changes(state, ctx),
     )
 
 
-def preview_draft(session: Session, ctx: AppContext, draft_id: int) -> tuple[Draft, dict[str, Any]]:
-    draft = get_draft(session, draft_id)
-    return draft, build_preview(session, ctx, draft).to_dict()
+def _preview_index_changes(state: SimState, ctx: AppContext) -> list[dict[str, Any]]:
+    changes: list[dict[str, Any]] = []
+    for slug, sim in state.collections.items():
+        if sim.is_new and not sim.deleted:
+            for field in sim.fields:
+                if record_indexes.is_indexed(field.config):
+                    changes.append({"collection": slug, "field": field.key, "action": "create"})
+            continue
+        original = original_for_sim(state, sim)
+        if sim.deleted:
+            fields = original.fields if original is not None else sim.fields
+            for field in fields:
+                if record_indexes.is_indexed(field.config):
+                    changes.append({"collection": slug, "field": field.key, "action": "drop"})
+            continue
+        if original is None:
+            continue
+        old_fields = {field.key: field for field in original.fields}
+        new_keys = {field.key for field in sim.fields}
+        for field in sim.fields:
+            previous = old_fields.get(field.renamed_from or field.key)
+            was_indexed = previous is not None and record_indexes.is_indexed(previous.config)
+            is_indexed = record_indexes.is_indexed(field.config)
+            if is_indexed and not was_indexed:
+                changes.append({"collection": slug, "field": field.key, "action": "create"})
+            elif was_indexed and not is_indexed:
+                changes.append({"collection": slug, "field": field.key, "action": "drop"})
+            elif was_indexed and previous is not None:
+                renamed = previous.key != field.key
+                type_changed = record_indexes.is_numeric_field(
+                    ctx.registry, previous.type
+                ) != record_indexes.is_numeric_field(ctx.registry, field.type)
+                if renamed or type_changed:
+                    changes.append({"collection": slug, "field": field.key, "action": "recreate"})
+        for key, previous in old_fields.items():
+            if key in new_keys:
+                continue
+            if any(field.renamed_from == key for field in sim.fields):
+                continue
+            if record_indexes.is_indexed(previous.config):
+                changes.append({"collection": slug, "field": key, "action": "drop"})
+    for sim in state.replaced:
+        for field in sim.fields:
+            if record_indexes.is_indexed(field.config):
+                changes.append({"collection": sim.slug, "field": field.key, "action": "drop"})
+    return changes
 
 
-def apply_draft(
-    session: Session,
+async def preview_draft(
+    session: AsyncSession,
+    ctx: AppContext,
+    draft_id: int,
+) -> tuple[Draft, dict[str, Any]]:
+    draft = await get_draft(session, draft_id)
+    return draft, (await build_preview(session, ctx, draft)).to_dict()
+
+
+async def apply_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     draft_id: int,
@@ -397,7 +547,7 @@ def apply_draft(
     confirm_destructive: bool = False,
     auto: bool = False,
 ) -> tuple[Draft, dict[str, Any]]:
-    draft = get_draft(session, draft_id)
+    draft = await get_draft(session, draft_id)
     if draft.status == "applied":
         return draft, draft.result or {}
     if draft.status == "rejected":
@@ -411,10 +561,10 @@ def apply_draft(
             details={"draft_id": draft.id, "errors": draft.errors or []},
         )
 
-    preview = build_preview(session, ctx, draft)
+    preview = await build_preview(session, ctx, draft)
     if preview.errors:
         first = preview.errors[0]
-        audit.record_failure(
+        await audit.record_failure(
             ctx,
             actor=principal.actor,
             operation="draft.apply",
@@ -425,66 +575,124 @@ def apply_draft(
         raise CrmError(first["message"], code=first["code"], details={"errors": preview.errors})
 
     if preview.classification == "destructive" and not confirm_destructive:
-        audit.record_failure(
+        message = "Деструктивные изменения требуют подтверждения"
+        details: dict[str, Any] = {"warnings": preview.warnings, "diff": preview.diff}
+        non_convertible_warnings = [
+            warning
+            for warning in preview.warnings
+            if warning.get("code") == "FIELD_TYPE_CHANGE"
+            and int(warning.get("non_convertible_count") or 0) > 0
+        ]
+        if non_convertible_warnings:
+            non_convertible_total = sum(
+                int(warning.get("non_convertible_count") or 0)
+                for warning in non_convertible_warnings
+            )
+            sample_ids: list[int] = []
+            for warning in non_convertible_warnings:
+                for record_id in warning.get("non_convertible_ids") or []:
+                    if isinstance(record_id, int) and record_id not in sample_ids:
+                        sample_ids.append(record_id)
+            sample_ids = sample_ids[:5]
+            details["non_convertible"] = {
+                "count": non_convertible_total,
+                "record_ids": sample_ids,
+            }
+            message = (
+                f"{message}; не конвертируются значения: {non_convertible_total} "
+                f"(записи: {', '.join(str(record_id) for record_id in sample_ids)})"
+            )
+        await audit.record_failure(
             ctx,
             actor=principal.actor,
             operation="draft.apply",
             target=f"draft:{draft.id}",
-            reason="Деструктивные изменения требуют подтверждения",
+            reason=message,
             details={"code": "CONFIRMATION_REQUIRED", "warnings": preview.warnings},
         )
         raise ConfirmationRequired(
-            "Деструктивные изменения требуют подтверждения",
-            details={"warnings": preview.warnings, "diff": preview.diff},
+            message,
+            details=details,
         )
 
-    if draft.base_version is not None:
-        touched = {
-            change["collection"] for change in preview.diff if change.get("collection")
-        }
-        for slug in sorted(touched):
-            sim = preview.state.collections.get(slug)
-            if sim is None or sim.is_new or sim.deleted or sim.collection_id is None:
-                continue
-            current = session.scalar(
-                select(Collection.schema_version).where(Collection.id == sim.collection_id),
+    base_versions = draft.base_versions or {}
+    touched = sorted(
+        {str(change["collection"]) for change in preview.diff if change.get("collection")},
+    )
+    for slug in touched:
+        sim = preview.state.collections.get(slug)
+        if sim is None or sim.is_new or sim.collection_id is None:
+            continue
+        baseline = base_versions.get(slug)
+        if baseline is None and sim.renamed_from is not None:
+            baseline = base_versions.get(sim.renamed_from)
+        if baseline is None:
+            baseline = draft.base_version
+        if baseline is None:
+            continue
+        current = await session.scalar(
+            select(Collection.schema_version).where(Collection.id == sim.collection_id),
+        )
+        if current is not None and current != baseline:
+            await audit.record_failure(
+                ctx,
+                actor=principal.actor,
+                operation="draft.apply",
+                target=f"draft:{draft.id}",
+                reason="Версия схемы изменилась",
+                details={
+                    "code": "VERSION_CONFLICT",
+                    "collection": slug,
+                    "base_version": baseline,
+                    "current_version": current,
+                },
             )
-            if current is not None and current != draft.base_version:
-                audit.record_failure(
-                    ctx,
-                    actor=principal.actor,
-                    operation="draft.apply",
-                    target=f"draft:{draft.id}",
-                    reason="Версия схемы изменилась",
-                    details={
-                        "code": "VERSION_CONFLICT",
-                        "collection": slug,
-                        "base_version": draft.base_version,
-                        "current_version": current,
-                    },
-                )
-                raise VersionConflict(
-                    f"Версия схемы «{slug}» изменилась",
-                    details={
-                        "collection": slug,
-                        "base_version": draft.base_version,
-                        "current_version": current,
-                        "draft_id": draft.id,
-                    },
-                )
+            raise VersionConflict(
+                f"Версия схемы «{slug}» изменилась",
+                details={
+                    "collection": slug,
+                    "base_version": baseline,
+                    "current_version": current,
+                    "draft_id": draft.id,
+                },
+            )
 
+    draft_id = draft.id
+    snapshot_payloads = await _build_snapshot_payloads(session, preview)
     try:
-        result = _persist(session, ctx, draft, preview, principal, auto=auto)
-    except VersionConflict as exc:
-        session.rollback()
-        audit.record_failure(
+        for payload in snapshot_payloads:
+            session.add(_snapshot_row(payload, draft_id, principal))
+        await session.flush()
+        result = await _persist(
+            session,
             ctx,
-            actor=principal.actor,
-            operation="draft.apply",
-            target=f"draft:{draft.id}",
-            reason=exc.message,
-            details={"code": exc.code, "details": exc.details},
+            draft,
+            preview,
+            principal,
+            auto=auto,
+            confirm_destructive=confirm_destructive,
         )
+    except Exception as exc:
+        await session.rollback()
+        await _preserve_failed_snapshots(ctx, snapshot_payloads, draft_id, principal)
+        if isinstance(exc, CrmError):
+            await audit.record_failure(
+                ctx,
+                actor=principal.actor,
+                operation="draft.apply",
+                target=f"draft:{draft_id}",
+                reason=exc.message,
+                details={"code": exc.code, "details": exc.details},
+            )
+        else:
+            await audit.record_failure(
+                ctx,
+                actor=principal.actor,
+                operation="draft.apply",
+                target=f"draft:{draft_id}",
+                reason=str(exc),
+                details={"code": "INTERNAL_ERROR"},
+            )
         raise
     draft.status = "applied"
     draft.applied_at = utcnow()
@@ -502,40 +710,133 @@ def apply_draft(
             "auto_mode": auto,
         },
     )
-    session.commit()
-    session.refresh(draft)
+    await session.commit()
+    await session.refresh(draft)
+    migration_ids = [
+        int(item["id"])
+        for item in result.get("migrations", [])
+        if isinstance(item, dict) and isinstance(item.get("id"), int)
+    ]
+    if migration_ids and ctx.settings.migration_worker_enabled:
+        migrations_service.enqueue_jobs(ctx, migration_ids)
     return draft, result
 
 
-def _persist(
-    session: Session,
+async def _build_snapshot_payloads(session: AsyncSession, preview: Preview) -> list[SnapshotPayload]:
+    targets: dict[str, tuple[int, int]] = {}
+    operations: dict[str, set[str]] = {}
+    for change in preview.diff:
+        if not change.get("destructive"):
+            continue
+        kind = change.get("kind")
+        if kind not in DESTRUCTIVE_SNAPSHOT_KINDS:
+            continue
+        slug = change.get("collection")
+        if not isinstance(slug, str):
+            continue
+        original = original_for_slug(preview.state, slug)
+        if original is None or original.is_new or original.collection_id is None:
+            continue
+        targets[slug] = (original.collection_id, original.schema_version)
+        operations.setdefault(slug, set()).add(str(kind))
+    payloads: list[SnapshotPayload] = []
+    for slug in sorted(targets):
+        collection_id, version = targets[slug]
+        version_id = await session.scalar(
+            select(CollectionVersion.id).where(
+                CollectionVersion.collection_id == collection_id,
+                CollectionVersion.version == version,
+            ),
+        )
+        records = [
+            {
+                "id": record.id,
+                "data": copy.deepcopy(record.data or {}),
+                "created_by": record.created_by,
+                "created_at": _iso(record.created_at),
+                "updated_at": _iso(record.updated_at),
+            }
+            for record in (await session.scalars(
+                select(Record)
+                .where(Record.collection_id == collection_id)
+                .order_by(Record.id),
+            )).all()
+        ]
+        payloads.append(
+            SnapshotPayload(
+                collection_id=collection_id,
+                collection_version_id=version_id,
+                collection_slug=slug,
+                version=version,
+                operation=",".join(sorted(operations[slug])),
+                records=records,
+            ),
+        )
+    return payloads
+
+
+def _snapshot_row(payload: SnapshotPayload, draft_id: int, principal: Principal) -> DataSnapshot:
+    return DataSnapshot(
+        collection_id=payload.collection_id,
+        collection_version_id=payload.collection_version_id,
+        collection_slug=payload.collection_slug,
+        version=payload.version,
+        draft_id=draft_id,
+        operation=payload.operation,
+        actor_type=principal.actor_type,
+        actor_id=principal.actor_id,
+        records=payload.records,
+    )
+
+
+async def _preserve_failed_snapshots(
+    ctx: AppContext,
+    payloads: list[SnapshotPayload],
+    draft_id: int,
+    principal: Principal,
+) -> None:
+    if not payloads:
+        return
+    async with ctx.session_factory() as session:
+        for payload in payloads:
+            session.add(_snapshot_row(payload, draft_id, principal))
+        await session.commit()
+
+
+async def _persist(
+    session: AsyncSession,
     ctx: AppContext,
     draft: Draft,
     preview: Preview,
     principal: Principal,
     *,
     auto: bool,
+    confirm_destructive: bool,
 ) -> dict[str, Any]:
     state = preview.state
     now = utcnow()
     operation = "draft.auto_apply" if auto else "draft.apply"
     result: dict[str, Any] = {"collections": [], "changes": len(preview.diff)}
-    changed = [
-        sim
-        for slug, sim in state.collections.items()
-        if not sim.is_new
-        and not sim.deleted
-        and sim.collection_id is not None
-        and state.original_collections[slug].signature() != sim.signature()
-    ]
+    changed: list[SimCollection] = []
+    for sim in state.collections.values():
+        if sim.is_new or sim.deleted or sim.collection_id is None:
+            continue
+        original_sim = original_for_sim(state, sim)
+        if original_sim is None:
+            continue
+        if original_sim.signature() != sim.signature():
+            changed.append(sim)
 
     for sim in changed:
-        original = state.original_collections[sim.slug]
+        original = original_for_sim(state, sim)
+        if original is None:
+            continue
         base_version = original.schema_version
-        updated = session.execute(
+        updated = await session.execute(
             update(Collection)
             .where(Collection.id == sim.collection_id, Collection.schema_version == base_version)
             .values(
+                slug=sim.slug,
                 name=sim.name,
                 description=sim.description,
                 icon=sim.icon,
@@ -545,8 +846,8 @@ def _persist(
             )
             .execution_options(synchronize_session=False),
         )
-        if updated.rowcount != 1:
-            current = session.scalar(
+        if cast(CursorResult[Any], updated).rowcount != 1:
+            current = await session.scalar(
                 select(Collection.schema_version).where(Collection.id == sim.collection_id),
             )
             raise VersionConflict(
@@ -569,11 +870,20 @@ def _persist(
         sim for sim in state.replaced if sim.collection_id is not None
     )
     for sim in deleted:
-        collection = session.get(Collection, sim.collection_id)
+        collection = await session.get(Collection, sim.collection_id)
         if collection is not None:
-            session.delete(collection)
+            original_deleted = original_for_sim(state, sim)
+            fields = original_deleted.fields if original_deleted is not None else sim.fields
+            await record_indexes.drop_collection_indexes(
+                session,
+                cast(int, sim.collection_id),
+                fields,
+                ctx.registry,
+            )
+            await views_service.delete_collection_views(session, cast(int, sim.collection_id))
+            await session.delete(collection)
     if deleted:
-        session.flush()
+        await session.flush()
 
     for sim in state.collections.values():
         if not sim.is_new or sim.deleted:
@@ -587,22 +897,32 @@ def _persist(
             schema_version=1,
         )
         session.add(collection)
-        session.flush()
+        await session.flush()
         sim.collection_id = collection.id
         sim.schema_version = 1
+        field_rows: list[tuple[Any, Field]] = []
         for index, item in enumerate(sorted(sim.fields, key=lambda entry: (entry.order, entry.key))):
-            session.add(
-                Field(
-                    collection_id=collection.id,
-                    key=item.key,
-                    label=item.label,
-                    type=item.type,
-                    required=item.required,
-                    config=item.config,
-                    order=item.order if item.order is not None else index,
-                ),
+            field_row = Field(
+                collection_id=collection.id,
+                key=item.key,
+                label=item.label,
+                type=item.type,
+                required=item.required,
+                config=item.config,
+                order=item.order if item.order is not None else index,
             )
-        session.flush()
+            session.add(field_row)
+            field_rows.append((item, field_row))
+        await session.flush()
+        for item, field_row in field_rows:
+            item.field_id = field_row.id
+        await record_indexes.sync_collection_indexes(
+            session,
+            collection.id,
+            [],
+            sim.fields,
+            ctx.registry,
+        )
         versions_service.write_version(
             session,
             collection_id=collection.id,
@@ -614,10 +934,73 @@ def _persist(
         result["collections"].append({"slug": sim.slug, "schema_version": 1, "action": "created"})
 
     for sim in changed:
-        _sync_fields(session, ctx, state, sim)
+        original_changed = original_for_sim(state, sim)
+        record_operations = _planned_record_operations(original_changed, sim)
+        record_count = await _collection_record_count(session, sim.collection_id)
+        background = (
+            bool(record_operations)
+            and record_count > ctx.settings.migration_inline_limit
+        )
+        field_events = await _sync_fields(
+            session,
+            ctx,
+            state,
+            sim,
+            draft_id=draft.id,
+            confirm_destructive=confirm_destructive,
+            defer_records=background,
+        )
+        await views_service.reconcile_collection_views(
+            session,
+            ctx,
+            cast(int, sim.collection_id),
+            sim.fields,
+        )
+        for event in field_events:
+            audit.record(
+                session,
+                actor=principal.actor,
+                operation=event["operation"],
+                target=event["target"],
+                details=event["details"],
+            )
+        restored = await _restore_snapshot_records(session, draft, sim, principal)
+        if restored is not None:
+            result["rollback"] = restored
+        if background:
+            job = await migrations_service.create_job(
+                session,
+                collection_id=cast(int, sim.collection_id),
+                collection_slug=sim.slug,
+                operations=record_operations,
+                old_index_fields=_index_fields_payload(
+                    original_changed.fields if original_changed is not None else [],
+                ),
+                new_index_fields=_index_fields_payload(sim.fields),
+                schema_version=sim.schema_version,
+                total=record_count,
+                batch_size=ctx.settings.migration_batch_size,
+                principal=principal,
+            )
+            result.setdefault("migrations", []).append(
+                {"id": job.id, "collection": sim.slug, "status": job.status},
+            )
+        else:
+            await _set_records_schema_version(
+                session,
+                cast(int, sim.collection_id),
+                sim.schema_version,
+            )
+            await record_indexes.sync_collection_indexes(
+                session,
+                cast(int, sim.collection_id),
+                original_changed.fields if original_changed is not None else [],
+                sim.fields,
+                ctx.registry,
+            )
         versions_service.write_version(
             session,
-            collection_id=sim.collection_id,
+            collection_id=cast(int, sim.collection_id),
             version=sim.schema_version,
             sim=sim,
             operation=operation,
@@ -629,28 +1012,119 @@ def _persist(
     for sim in deleted:
         result["collections"].append({"slug": sim.slug, "action": "deleted"})
 
-    _sync_menu(session, state)
-    _sync_permissions(session, state)
-    session.flush()
+    await _sync_menu(session, state)
+    await _sync_permissions(session, state)
+    await session.flush()
 
     versions = [item["schema_version"] for item in result["collections"] if "schema_version" in item]
     result["schema_version"] = max(versions) if versions else None
     return result
 
 
-def _sync_fields(session: Session, ctx: AppContext, state: SimState, sim: SimCollection) -> None:
-    original = state.original_collections[sim.slug]
+def _planned_record_operations(
+    original: SimCollection | None,
+    sim: SimCollection,
+) -> list[dict[str, Any]]:
+    if original is None:
+        return []
+    old_fields = {field.key: field for field in original.fields}
+    new_fields = {field.key: field for field in sim.fields}
+    operations: list[dict[str, Any]] = []
+    renamed_old: set[str] = set()
+    for field in sim.fields:
+        if not field.renamed_from:
+            continue
+        if field.renamed_from not in old_fields:
+            continue
+        operations.append(
+            {"kind": "rename", "from": field.renamed_from, "to": field.key},
+        )
+        renamed_old.add(field.renamed_from)
+    for field in sim.fields:
+        previous = old_fields.get(field.renamed_from or field.key)
+        if previous is None or previous.type == field.type:
+            continue
+        operations.append(
+            {
+                "kind": "type_change",
+                "key": field.key,
+                "old_type": previous.type,
+                "new_type": field.type,
+                "config": dict(field.config or {}),
+            },
+        )
+    for previous in original.fields:
+        if previous.key in new_fields or previous.key in renamed_old:
+            continue
+        operations.append({"kind": "remove", "key": previous.key})
+    return operations
+
+
+def _index_fields_payload(fields: list[SimField]) -> list[dict[str, Any]]:
+    return [
+        {"key": field.key, "type": field.type, "config": {"indexed": True}}
+        for field in fields
+        if record_indexes.is_indexed(field.config)
+    ]
+
+
+async def _collection_record_count(session: AsyncSession, collection_id: int | None) -> int:
+    if collection_id is None:
+        return 0
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(Record)
+            .where(Record.collection_id == collection_id),
+        )
+        or 0,
+    )
+
+
+async def _sync_fields(
+    session: AsyncSession,
+    ctx: AppContext,
+    state: SimState,
+    sim: SimCollection,
+    *,
+    draft_id: int,
+    confirm_destructive: bool,
+    defer_records: bool = False,
+) -> list[dict[str, Any]]:
+    original = original_for_sim(state, sim)
+    if original is None:
+        return []
     rows = {
         row.key: row
-        for row in session.scalars(
+        for row in (await session.scalars(
             select(Field).where(Field.collection_id == sim.collection_id),
-        ).all()
+        )).all()
     }
     current = {item.key: item for item in sim.fields}
     renamed_from = {item.renamed_from for item in sim.fields if item.renamed_from}
+    events: list[dict[str, Any]] = []
     for key in list(rows):
         if key not in current and key not in renamed_from:
-            session.delete(rows.pop(key))
+            await session.delete(rows.pop(key))
+            removed = (
+                {"records_affected": 0, "records_with_values": 0}
+                if defer_records
+                else await _remove_record_key(session, cast(int, sim.collection_id), key)
+            )
+            events.append(
+                {
+                    "operation": "field.remove",
+                    "target": f"collection:{sim.slug}:field:{key}",
+                    "details": {
+                        "collection": sim.slug,
+                        "field": key,
+                        "records_affected": removed["records_affected"],
+                        "records_with_values": removed["records_with_values"],
+                        "background": defer_records,
+                        "draft_id": draft_id,
+                    },
+                },
+            )
 
     for item in sim.fields:
         if not item.renamed_from:
@@ -661,50 +1135,101 @@ def _sync_fields(session: Session, ctx: AppContext, state: SimState, sim: SimCol
         old_key = row.key
         row.key = item.key
         rows[item.key] = row
-        _move_record_key(session, sim.collection_id, old_key, item.key)
+        if not defer_records:
+            await _move_record_key(session, cast(int, sim.collection_id), old_key, item.key)
         item.field_id = row.id
 
     original_fields = {item.key: item for item in original.fields}
     for item in sim.fields:
         row = rows.pop(item.key, None)
         if row is None:
-            session.add(
-                Field(
-                    collection_id=sim.collection_id,
-                    key=item.key,
-                    label=item.label,
-                    type=item.type,
-                    required=item.required,
-                    config=item.config,
-                    order=item.order,
-                ),
+            new_field = Field(
+                collection_id=sim.collection_id,
+                key=item.key,
+                label=item.label,
+                type=item.type,
+                required=item.required,
+                config=item.config,
+                order=item.order,
             )
+            session.add(new_field)
+            await session.flush()
+            item.field_id = new_field.id
             continue
         previous = original_fields.get(item.renamed_from or item.key)
         old_type = previous.type if previous is not None else row.type
         if old_type != item.type:
-            _migrate_field_values(
-                session,
-                ctx,
-                sim.collection_id,
-                item.key,
-                old_type=old_type,
-                new_type=item.type,
-                config=item.config,
+            if defer_records:
+                migration = {
+                    "records_affected": 0,
+                    "migrated": 0,
+                    "values_reset": 0,
+                    "non_convertible_count": 0,
+                    "non_convertible_ids": [],
+                    "migration_available": (
+                        ctx.registry.resolve_value_migration(old_type, item.type) is not None
+                    ),
+                    "background": True,
+                }
+            else:
+                migration = await _migrate_field_values(
+                    session,
+                    ctx,
+                    cast(int, sim.collection_id),
+                    item.key,
+                    old_type=old_type,
+                    new_type=item.type,
+                    config=item.config,
+                    confirm_destructive=confirm_destructive,
+                )
+            events.append(
+                {
+                    "operation": "field.type_change",
+                    "target": f"collection:{sim.slug}:field:{item.key}",
+                    "details": {
+                        "collection": sim.slug,
+                        "field": item.key,
+                        "from": old_type,
+                        "to": item.type,
+                        **migration,
+                        "draft_id": draft_id,
+                    },
+                },
             )
         row.label = item.label
         row.type = item.type
         row.required = item.required
         row.config = item.config
         row.order = item.order
+        item.field_id = row.id
 
     for row in rows.values():
-        session.delete(row)
-    session.flush()
+        removed = (
+            {"records_affected": 0, "records_with_values": 0}
+            if defer_records
+            else await _remove_record_key(session, cast(int, sim.collection_id), row.key)
+        )
+        await session.delete(row)
+        events.append(
+            {
+                "operation": "field.remove",
+                "target": f"collection:{sim.slug}:field:{row.key}",
+                "details": {
+                    "collection": sim.slug,
+                    "field": row.key,
+                    "records_affected": removed["records_affected"],
+                    "records_with_values": removed["records_with_values"],
+                    "background": defer_records,
+                    "draft_id": draft_id,
+                },
+            },
+        )
+    await session.flush()
+    return events
 
 
-def _migrate_field_values(
-    session: Session,
+async def _migrate_field_values(
+    session: AsyncSession,
     ctx: AppContext,
     collection_id: int,
     key: str,
@@ -712,46 +1237,181 @@ def _migrate_field_values(
     old_type: str,
     new_type: str,
     config: dict[str, Any],
-) -> int:
-    handler = ctx.registry.resolve_migration(old_type, new_type)
-    changed = 0
-    for record in session.scalars(
-        select(Record).where(Record.collection_id == collection_id),
-    ).all():
-        data = dict(record.data or {})
-        if key not in data:
+    confirm_destructive: bool,
+) -> dict[str, Any]:
+    handler = ctx.registry.resolve_value_migration(old_type, new_type)
+    records = list(
+        (await session.scalars(
+            select(Record).where(Record.collection_id == collection_id).order_by(Record.id),
+        )).all(),
+    )
+    converted: dict[int, Any] = {}
+    non_convertible: list[int] = []
+    records_affected = 0
+    for record in records:
+        values = dict(record.data or {})
+        if key not in values:
             continue
-        value = data[key]
+        value = values[key]
         if value in (None, ""):
             continue
-        new_value: Any = None
-        if handler is not None:
-            try:
-                migrated = ctx.registry.migrate_value(handler, value, config)
-                if migrated is not None:
-                    new_value = ctx.registry.validate_value(new_type, migrated, config)
-            except CrmError:
-                new_value = None
-        data[key] = new_value
-        record.data = data
-        changed += 1
-    session.flush()
-    return changed
-
-
-def _move_record_key(session: Session, collection_id: int, old_key: str, new_key: str) -> None:
-    for record in session.scalars(
-        select(Record).where(Record.collection_id == collection_id),
-    ).all():
-        data = dict(record.data or {})
-        if old_key not in data:
+        records_affected += 1
+        converted_ok, migrated = try_migrate_value(
+            ctx,
+            handler,
+            new_type,
+            value,
+            config,
+        )
+        if converted_ok:
+            converted[record.id] = migrated
+        else:
+            non_convertible.append(record.id)
+    sample_ids = non_convertible[:5]
+    if non_convertible and not confirm_destructive:
+        raise ValidationError(
+            f"Не удалось сконвертировать значения поля «{key}» из «{old_type}» в "
+            f"«{new_type}»: {len(non_convertible)} записей "
+            f"(записи: {', '.join(str(record_id) for record_id in sample_ids)})",
+            details={
+                "collection_id": collection_id,
+                "field": key,
+                "from": old_type,
+                "to": new_type,
+                "non_convertible_count": len(non_convertible),
+                "non_convertible_ids": sample_ids,
+            },
+        )
+    now = utcnow()
+    for record in records:
+        values = dict(record.data or {})
+        if key not in values:
             continue
-        data[new_key] = data.pop(old_key)
-        record.data = data
+        value = values[key]
+        if value in (None, ""):
+            continue
+        values[key] = converted.get(record.id)
+        record.data = values
+        record.updated_at = now
+    await session.flush()
+    return {
+        "records_affected": records_affected,
+        "migrated": len(converted),
+        "values_reset": len(non_convertible),
+        "non_convertible_count": len(non_convertible),
+        "non_convertible_ids": sample_ids,
+        "migration_available": handler is not None,
+    }
 
 
-def _sync_menu(session: Session, state: SimState) -> None:
-    rows = list(session.scalars(select(MenuItem)).all())
+async def _remove_record_key(
+    session: AsyncSession,
+    collection_id: int,
+    key: str,
+) -> dict[str, int]:
+    affected = 0
+    with_values = 0
+    now = utcnow()
+    for record in (await session.scalars(
+        select(Record).where(Record.collection_id == collection_id),
+    )).all():
+        values = dict(record.data or {})
+        if key not in values:
+            continue
+        affected += 1
+        if values.get(key) not in (None, "", [], {}):
+            with_values += 1
+        values.pop(key)
+        record.data = values
+        record.updated_at = now
+    await session.flush()
+    return {"records_affected": affected, "records_with_values": with_values}
+
+
+async def _set_records_schema_version(
+    session: AsyncSession,
+    collection_id: int,
+    schema_version: int,
+) -> None:
+    await session.execute(
+        update(Record)
+        .where(
+            Record.collection_id == collection_id,
+            Record.schema_version != schema_version,
+        )
+        .values(schema_version=schema_version),
+    )
+
+
+async def _restore_snapshot_records(
+    session: AsyncSession,
+    draft: Draft,
+    sim: SimCollection,
+    principal: Principal,
+) -> dict[str, Any] | None:
+    if draft.rollback_version is None or sim.collection_id is None:
+        return None
+    snapshot = await session.scalar(
+        select(DataSnapshot)
+        .where(
+            DataSnapshot.collection_id == sim.collection_id,
+            DataSnapshot.version == draft.rollback_version,
+        )
+        .order_by(DataSnapshot.id.desc()),
+    )
+    if snapshot is None:
+        return None
+    saved: dict[int, dict[str, Any]] = {}
+    for entry in snapshot.records or []:
+        entry_id = entry.get("id")
+        entry_data = entry.get("data")
+        if isinstance(entry_id, int) and isinstance(entry_data, dict):
+            saved[entry_id] = entry_data
+    now = utcnow()
+    restored = 0
+    for record in (await session.scalars(
+        select(Record).where(Record.collection_id == sim.collection_id),
+    )).all():
+        if record.id not in saved:
+            continue
+        record.data = copy.deepcopy(saved[record.id])
+        record.updated_at = now
+        restored += 1
+    audit.record(
+        session,
+        actor=principal.actor,
+        operation="collection.rollback_data",
+        target=f"collection:{sim.slug}",
+        details={
+            "version": draft.rollback_version,
+            "snapshot_id": snapshot.id,
+            "restored_records": restored,
+        },
+    )
+    await session.flush()
+    return {
+        "collection": sim.slug,
+        "version": draft.rollback_version,
+        "snapshot_id": snapshot.id,
+        "restored_records": restored,
+    }
+
+
+async def _move_record_key(session: AsyncSession, collection_id: int, old_key: str, new_key: str) -> None:
+    now = utcnow()
+    for record in (await session.scalars(
+        select(Record).where(Record.collection_id == collection_id),
+    )).all():
+        values = dict(record.data or {})
+        if old_key not in values:
+            continue
+        values[new_key] = values.pop(old_key)
+        record.data = values
+        record.updated_at = now
+
+
+async def _sync_menu(session: AsyncSession, state: SimState) -> None:
+    rows = list((await session.scalars(select(MenuItem))).all())
     by_id = {row.id: row for row in rows}
     by_label = {row.label: row for row in rows}
     active = {label: item for label, item in state.menu.items() if not item.deleted}
@@ -762,81 +1422,83 @@ def _sync_menu(session: Session, state: SimState) -> None:
         if not keep:
             keep = any(item.menu_id == row.id for item in active.values())
         if not keep:
-            session.delete(row)
-    session.flush()
+            await session.delete(row)
+    await session.flush()
 
     slugs = {item.collection_slug for item in active.values() if item.collection_slug}
     collection_ids: dict[str, int] = {}
     if slugs:
-        for collection in session.scalars(
+        for collection in (await session.scalars(
             select(Collection).where(Collection.slug.in_(sorted(slugs))),
-        ).all():
+        )).all():
             collection_ids[collection.slug] = collection.id
 
     written: dict[str, MenuItem] = {}
     for label, item in sorted(active.items(), key=lambda pair: pair[1].order):
-        row = by_id.get(item.menu_id) if item.menu_id else by_label.get(label)
-        if row is None or row in session.deleted:
-            row = MenuItem(label=label)
-            session.add(row)
-        row.label = label
-        row.icon = item.icon
-        row.order = item.order
-        row.collection_id = collection_ids.get(item.collection_slug) if item.collection_slug else None
-        written[label] = row
-    session.flush()
+        menu_row = by_id.get(item.menu_id) if item.menu_id else by_label.get(label)
+        if menu_row is None or menu_row in session.deleted:
+            menu_row = MenuItem(label=label)
+            session.add(menu_row)
+        menu_row.label = label
+        menu_row.icon = item.icon
+        menu_row.order = item.order
+        menu_row.collection_id = (
+            collection_ids.get(item.collection_slug) if item.collection_slug else None
+        )
+        written[label] = menu_row
+    await session.flush()
 
     for label, item in active.items():
         row = written[label]
         parent = written.get(item.parent) if item.parent else None
         row.parent_id = parent.id if parent is not None else None
-    session.flush()
+    await session.flush()
 
 
-def _sync_permissions(session: Session, state: SimState) -> None:
+async def _sync_permissions(session: AsyncSession, state: SimState) -> None:
     id_to_slug = {
         collection.id: collection.slug
-        for collection in session.scalars(select(Collection)).all()
+        for collection in (await session.scalars(select(Collection))).all()
     }
-    rows = list(session.scalars(select(CollectionPermission)).all())
+    rows = list((await session.scalars(select(CollectionPermission))).all())
     by_key = {(row.user_id, id_to_slug.get(row.collection_id)): row for row in rows}
     active = {
         key: value for key, value in state.permissions.items() if not value.deleted
     }
     for key, row in by_key.items():
         if key not in active:
-            session.delete(row)
-    session.flush()
+            await session.delete(row)
+    await session.flush()
     for key, item in active.items():
-        row = by_key.get(key)
-        if row is None:
+        permission_row = by_key.get(key)
+        if permission_row is None:
             collection_id = next(
                 (collection_id for collection_id, slug in id_to_slug.items() if slug == item.collection_slug),
                 None,
             )
             if collection_id is None:
                 continue
-            row = CollectionPermission(
+            permission_row = CollectionPermission(
                 user_id=item.user_id,
                 collection_id=collection_id,
                 can_read=item.can_read,
                 can_write=item.can_write,
             )
-            session.add(row)
+            session.add(permission_row)
         else:
-            row.can_read = item.can_read
-            row.can_write = item.can_write
-    session.flush()
+            permission_row.can_read = item.can_read
+            permission_row.can_write = item.can_write
+    await session.flush()
 
 
-def create_rollback_draft(
-    session: Session,
+async def create_rollback_draft(
+    session: AsyncSession,
     ctx: AppContext,
     principal: Principal,
     collection: Collection,
     version: int,
 ) -> Draft:
-    draft = versions_service.create_rollback_draft(session, ctx, principal, collection, version)
+    draft = await versions_service.create_rollback_draft(session, ctx, principal, collection, version)
     audit.record(
         session,
         actor=principal.actor,
@@ -844,5 +1506,5 @@ def create_rollback_draft(
         target=f"collection:{collection.slug}",
         details={"version": version, "draft_id": draft.id},
     )
-    session.commit()
+    await session.commit()
     return draft

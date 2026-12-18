@@ -1,5 +1,3 @@
-"""Small JSON Schema subset used to validate module configs and field values."""
-
 from __future__ import annotations
 
 import re
@@ -35,7 +33,6 @@ def validate_json_schema(
     *,
     path: str = "$",
 ) -> list[str]:
-    """Return human-readable validation errors for the supported subset."""
     errors: list[str] = []
     if not isinstance(schema, dict) or not schema:
         return errors

@@ -1,5 +1,3 @@
-"""MCP prompts guiding an agent through the CRM workflow."""
-
 from __future__ import annotations
 
 from typing import Annotated

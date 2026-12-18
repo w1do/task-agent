@@ -1,5 +1,3 @@
-"""Настройки сборки skill-пакета: каталог CRM_SKILL_DIST_DIR и флаг CRM_SKILL_AUTOBUILD."""
-
 from __future__ import annotations
 
 import hashlib
@@ -22,7 +20,6 @@ REPO_DIST = REPO_ROOT / "dist"
 
 
 def repo_dist_snapshot() -> dict[str, str]:
-    """Хэши файлов артефакта <repo>/dist, чтобы доказать его неизменность."""
     if not REPO_DIST.is_dir():
         return {}
     return {

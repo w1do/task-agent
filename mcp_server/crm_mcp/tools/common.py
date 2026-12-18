@@ -1,24 +1,21 @@
-"""Draft pipeline helpers shared by the mutation tools."""
-
 from __future__ import annotations
 
 from typing import Any
 
-from ..core_client import CoreClient
+from ..errors import raise_tool_error
+from ..service.base import CrmService
 
 
 def compact(**values: Any) -> dict[str, Any]:
-    """Drop ``None`` values so absent optional parameters never reach the core."""
     return {key: value for key, value in values.items() if value is not None}
 
 
 async def describe_draft(
-    client: CoreClient,
+    service: CrmService,
     draft: dict[str, Any],
     *,
     preview: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Uniform tool payload: the draft, its preview, whether it was auto-applied and next steps."""
     draft_id = draft.get("id")
     applied = draft.get("status") == "applied"
     payload: dict[str, Any] = {
@@ -33,7 +30,13 @@ async def describe_draft(
         return payload
 
     if preview is None:
-        fetched = await client.request("GET", f"/api/drafts/{draft_id}/preview")
+        if not isinstance(draft_id, int):
+            raise_tool_error(
+                "VALIDATION_ERROR",
+                "У черновика нет идентификатора",
+                {"draft": draft},
+            )
+        fetched = await service.preview_draft(draft_id)
         preview = fetched.get("preview") if isinstance(fetched, dict) else None
     payload["preview"] = preview
     classification = (preview or {}).get("classification")
@@ -66,7 +69,7 @@ async def describe_draft(
 
 
 async def create_draft_flow(
-    client: CoreClient,
+    service: CrmService,
     *,
     operations: list[dict[str, Any]] | None = None,
     raw: str | None = None,
@@ -74,13 +77,11 @@ async def create_draft_flow(
     idempotency_key: str | None = None,
     note: str | None = None,
 ) -> dict[str, Any]:
-    """Create a draft in the core and describe its outcome for the agent."""
-    body = compact(
+    draft = await service.create_draft(
         operations=operations,
         raw=raw,
         base_version=base_version,
         idempotency_key=idempotency_key,
         note=note,
     )
-    draft = await client.request("POST", "/api/drafts", json=body)
-    return await describe_draft(client, draft)
+    return await describe_draft(service, draft)

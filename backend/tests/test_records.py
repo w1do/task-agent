@@ -1,5 +1,3 @@
-"""Record CRUD, validation, filters, search, pagination and sorting."""
-
 from __future__ import annotations
 
 from helpers import agent_headers, insert_record, list_records, make_collection
@@ -135,3 +133,41 @@ def test_patch_put_and_delete_record(client):
     assert list_records(client, "deals")["total"] == 0
     missing = client.get(record_url, headers=agent_headers())
     assert missing.status_code == 404
+
+
+def test_patch_with_invalid_value_keeps_existing_data(client):
+    _prepare(client)
+    created = insert_record(client, "deals", {"title": "Сделка", "amount": 20}).json()
+    record_url = f"/api/collections/deals/records/{created['id']}"
+
+    invalid = client.patch(
+        record_url,
+        json={"title": "Новое название", "amount": "не число"},
+        headers=agent_headers(),
+    )
+    assert invalid.status_code == 422
+    error = invalid.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "amount" in error["details"]["fields"]
+    assert list_records(client, "deals")["items"][0]["data"] == {
+        "title": "Сделка",
+        "amount": 20,
+    }
+
+    unknown = client.patch(
+        record_url,
+        json={"unknown": "x"},
+        headers=agent_headers(),
+    )
+    assert unknown.status_code == 422
+    error = unknown.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"]["fields"]["unknown"] == "неизвестное поле"
+    assert list_records(client, "deals")["items"][0]["data"] == {
+        "title": "Сделка",
+        "amount": 20,
+    }
+
+    valid = client.patch(record_url, json={"amount": 30}, headers=agent_headers())
+    assert valid.status_code == 200
+    assert valid.json()["data"] == {"title": "Сделка", "amount": 30}

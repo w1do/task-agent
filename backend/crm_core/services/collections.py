@@ -1,11 +1,10 @@
-"""Collection metadata reads and payload serialization."""
-
 from __future__ import annotations
 
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ..errors import NotFound
 from ..fields.registry import ModuleRegistry
@@ -14,16 +13,22 @@ from ..security import Principal
 from . import access
 
 
-def get_by_slug(session: Session, slug: str) -> Collection:
-    collection = session.scalar(select(Collection).where(Collection.slug == slug))
+async def get_by_slug(session: AsyncSession, slug: str) -> Collection:
+    collection = await session.scalar(
+        select(Collection).where(Collection.slug == slug).options(selectinload(Collection.fields)),
+    )
     if collection is None:
         raise NotFound(f"Коллекция «{slug}» не найдена", details={"collection": slug})
     return collection
 
 
-def list_collections(session: Session, principal: Principal) -> list[Collection]:
-    allowed = access.visible_collection_ids(session, principal)
-    collections = list(session.scalars(select(Collection).order_by(Collection.name)).all())
+async def list_collections(session: AsyncSession, principal: Principal) -> list[Collection]:
+    allowed = await access.visible_collection_ids(session, principal)
+    collections = list(
+        (await session.scalars(
+            select(Collection).order_by(Collection.name).options(selectinload(Collection.fields)),
+        )).all(),
+    )
     if allowed is None:
         return collections
     return [collection for collection in collections if collection.id in allowed]
@@ -48,12 +53,22 @@ def serialize_field(field: Field, registry: ModuleRegistry) -> dict[str, Any]:
         "type": field.type,
         "required": field.required,
         "config": field.config or {},
+        "ui_schema": registry.ui_schema(field.type, field.config or {}),
         "order": field.order,
         "module": module_payload,
     }
 
 
-def serialize_collection(collection: Collection, registry: ModuleRegistry) -> dict[str, Any]:
+def serialize_collection(
+    collection: Collection,
+    registry: ModuleRegistry,
+    allowed_fields: set[str] | None = None,
+) -> dict[str, Any]:
+    fields = [
+        field
+        for field in collection.fields
+        if allowed_fields is None or field.key in allowed_fields
+    ]
     return {
         "id": collection.id,
         "slug": collection.slug,
@@ -64,5 +79,5 @@ def serialize_collection(collection: Collection, registry: ModuleRegistry) -> di
         "schema_version": collection.schema_version,
         "created_at": collection.created_at.isoformat() if collection.created_at else None,
         "updated_at": collection.updated_at.isoformat() if collection.updated_at else None,
-        "fields": [serialize_field(field, registry) for field in collection.fields],
+        "fields": [serialize_field(field, registry) for field in fields],
     }

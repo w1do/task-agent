@@ -49,3 +49,21 @@ def migrate_from_text(value: Any, config: dict[str, Any]) -> Any:
     except (TypeError, ValueError):
         return None
     return int(number) if number.is_integer() else number
+
+
+def migrate_value(old_type: str, new_type: str, value: Any) -> Any:
+    if new_type != "number":
+        raise ValueError(f"модуль number не умеет мигрировать в «{new_type}»")
+    if value is None or value == "":
+        return None
+    if old_type == "number":
+        return value
+    if old_type not in {"text", "status", "phone", "first_name", "last_name"}:
+        raise ValueError(f"миграция из «{old_type}» в «number» не поддерживается")
+    if isinstance(value, bool):
+        raise ValueError("ожидается число, а не логическое значение")
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        return _to_number(value)
+    raise ValueError("ожидается число")

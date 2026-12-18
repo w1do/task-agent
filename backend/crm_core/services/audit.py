@@ -1,16 +1,18 @@
-"""Append-only audit journal."""
-
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from ..context import AppContext
+from ..logging import MASKED_VALUE, SECRET_KEY_MARKERS, _mask_text
 from ..models import AuditLog
+from ..tenancy import DEFAULT_TENANT_ID, session_tenant, set_session_tenant
 
 SUCCESS = "success"
 FAILURE = "failure"
@@ -20,13 +22,53 @@ FAILURE = "failure"
 class Actor:
     actor_type: str
     actor_id: str | None
+    tenant_id: int | None = None
+    key_id: int | None = None
+    legacy_key: bool = False
 
 
 SYSTEM_ACTOR = Actor(actor_type="system", actor_id=None)
 
 
+def _is_sensitive_key(key: object) -> bool:
+    normalized = str(key).lower()
+    return any(marker in normalized for marker in SECRET_KEY_MARKERS)
+
+
+def mask_sensitive(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: MASKED_VALUE if _is_sensitive_key(key) else mask_sensitive(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [mask_sensitive(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(mask_sensitive(item) for item in value)
+    if isinstance(value, str):
+        return _mask_text(value)
+    return value
+
+
+def record_diff(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+) -> dict[str, Any]:
+    changed = sorted(
+        key
+        for key in set(before) | set(after)
+        if before.get(key) != after.get(key)
+    )
+    before_diff = {key: before[key] for key in changed if key in before}
+    after_diff = {key: after[key] for key in changed if key in after}
+    return {
+        "before": mask_sensitive(before_diff),
+        "after": mask_sensitive(after_diff),
+    }
+
+
 def record(
-    session: Session,
+    session: AsyncSession | Session,
     *,
     actor: Actor,
     operation: str,
@@ -35,20 +77,27 @@ def record(
     reason: str | None = None,
     details: dict[str, Any] | None = None,
 ) -> AuditLog:
+    merged_details = dict(details) if details is not None else None
+    if actor.key_id is not None:
+        merged_details = merged_details or {}
+        merged_details.setdefault("key_id", actor.key_id)
+        merged_details.setdefault("legacy", actor.legacy_key)
+    tenant_id = session_tenant(session) or actor.tenant_id or DEFAULT_TENANT_ID
     entry = AuditLog(
+        tenant_id=tenant_id,
         actor_type=actor.actor_type,
         actor_id=actor.actor_id,
         operation=operation,
         target=target,
         result=result,
         reason=reason,
-        details=details,
+        details=merged_details,
     )
     session.add(entry)
     return entry
 
 
-def record_failure(
+async def record_failure(
     ctx: AppContext,
     *,
     actor: Actor,
@@ -57,8 +106,8 @@ def record_failure(
     reason: str | None = None,
     details: dict[str, Any] | None = None,
 ) -> None:
-    """Persist a refusal in an independent transaction so rollbacks cannot erase it."""
-    with ctx.session_factory() as session:
+    async with ctx.session_factory() as session:
+        set_session_tenant(session, actor.tenant_id or DEFAULT_TENANT_ID)
         record(
             session,
             actor=actor,
@@ -68,7 +117,7 @@ def record_failure(
             reason=reason,
             details=details,
         )
-        session.commit()
+        await session.commit()
 
 
 def serialize_entry(entry: AuditLog) -> dict[str, Any]:
@@ -94,7 +143,7 @@ def _filtered_statement(
     target: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
-) -> Select[tuple[AuditLog]]:
+) -> Select[Any]:
     statement = select(AuditLog)
     if actor_type:
         statement = statement.where(AuditLog.actor_type == actor_type)
@@ -113,16 +162,16 @@ def _filtered_statement(
     return statement
 
 
-def list_entries(
-    session: Session,
+async def list_entries(
+    session: AsyncSession,
     *,
     limit: int = 50,
     offset: int = 0,
     **filters: Any,
 ) -> tuple[list[AuditLog], int]:
     statement = _filtered_statement(**filters)
-    total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-    rows = session.scalars(
+    total = await session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = (await session.scalars(
         statement.order_by(AuditLog.ts.desc(), AuditLog.id.desc()).limit(limit).offset(offset),
-    ).all()
-    return list(rows), int(total)
+    )).all()
+    return [*rows], int(total)

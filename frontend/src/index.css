@@ -1,27 +1,31 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@config '../tailwind.config.js';
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
+    color-scheme: dark;
+    --background: 90 9.1% 4.3%;
+    --foreground: 80 12.5% 90.6%;
+    --card: 80 8.6% 6.9%;
+    --card-foreground: 80 12.5% 90.6%;
+    --primary: 79.6 87.6% 58.8%;
+    --primary-foreground: 90 9.1% 4.3%;
+    --secondary: 84 9.8% 10%;
+    --secondary-foreground: 80 12.5% 90.6%;
+    --muted: 84 9.8% 10%;
+    --muted-foreground: 87.7 6.4% 60.2%;
+    --accent: 82.5 12.1% 12.9%;
+    --accent-foreground: 80 12.5% 90.6%;
+    --destructive: 3.9 86% 58%;
+    --destructive-foreground: 90 9.1% 4.3%;
+    --border: 84 8.5% 11.6%;
+    --input: 85.7 8.4% 16.3%;
+    --ring: 79.6 87.6% 58.8%;
+    --sidebar: 80 9.7% 6.1%;
+    --radius: 12px;
+    --radius-window: 22px;
+    --gap: 8px;
+    --sidebar-width: 56px;
   }
 
   * {
@@ -29,7 +33,10 @@
   }
 
   body {
-    @apply bg-slate-50 text-foreground antialiased;
+    @apply bg-background text-foreground antialiased;
+    background-color: #0b0c0a;
+    font-size: 14px;
+    line-height: 1.45;
     font-family:
       ui-sans-serif,
       system-ui,
@@ -37,5 +44,21 @@
       'Segoe UI',
       Roboto,
       sans-serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

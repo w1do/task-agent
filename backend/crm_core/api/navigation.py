@@ -1,6 +1,6 @@
-"""Navigation endpoint built from metadata."""
-
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter
 
@@ -11,5 +11,5 @@ router = APIRouter(tags=["navigation"])
 
 
 @router.get("/api/navigation")
-def get_navigation(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> dict:
-    return navigation_service.build(session, ctx, principal)
+async def get_navigation(ctx: Ctx, session: SessionDep, principal: PrincipalDep) -> dict[str, Any]:
+    return await navigation_service.build(session, ctx, principal)

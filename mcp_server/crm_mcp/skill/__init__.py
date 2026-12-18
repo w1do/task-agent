@@ -1,5 +1,3 @@
-"""Skill package for CRM agents: build, install and compatibility checks."""
-
 from .compat import (
     CompatibilityReport,
     CoreUnavailable,

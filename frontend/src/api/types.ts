@@ -19,6 +19,34 @@ export interface FieldModuleInfo {
   error?: string | null
 }
 
+export type FieldWidget =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'money'
+  | 'date'
+  | 'datetime'
+  | 'select'
+  | 'multiselect'
+  | 'checkbox'
+  | 'phone'
+  | 'email'
+  | 'url'
+  | 'status'
+  | 'ref'
+  | 'ref_many'
+  | 'readonly'
+  | 'color'
+  | 'json'
+  | (string & {})
+
+export interface UiSchema {
+  widget: FieldWidget
+  props?: Record<string, unknown>
+  list_cell?: string | Record<string, unknown> | null
+  filter?: string | null
+}
+
 export interface Field {
   id: number
   key: string
@@ -26,6 +54,7 @@ export interface Field {
   type: string
   required: boolean
   config: Record<string, unknown>
+  ui_schema?: UiSchema | null
   order: number
   module?: FieldModuleInfo | null
 }
@@ -34,6 +63,62 @@ export interface ViewDefinition {
   kind?: string
   columns?: Array<string | { key: string; label?: string; width?: number }>
   [key: string]: unknown
+}
+
+export type ViewKind = 'table' | 'kanban' | 'calendar' | 'cards'
+
+export interface ViewConfig {
+  filters?: string[]
+  sort?: string | string[]
+  columns?: string[]
+  group_by?: string | null
+  date_field?: string | null
+  card_fields?: string[]
+  [key: string]: unknown
+}
+
+export interface View {
+  id: number
+  collection: string
+  collection_id: number
+  name: string
+  kind: ViewKind | (string & {})
+  config: ViewConfig
+  owner: string
+  shared: boolean
+  is_default: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface ViewListResponse {
+  items: View[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface ViewPayload {
+  name: string
+  kind?: ViewKind
+  config?: ViewConfig
+  shared?: boolean
+  is_default?: boolean
+}
+
+export interface ViewPatchPayload {
+  name?: string
+  kind?: ViewKind
+  config?: ViewConfig
+  shared?: boolean
+  is_default?: boolean
+}
+
+export interface ViewDeleteResponse {
+  deleted: boolean
+  id: number
+  collection: string
+  name: string
 }
 
 export interface Breadcrumb {
@@ -96,6 +181,8 @@ export interface RecordItem {
   id: number
   collection: string
   data: Record<string, unknown>
+  expanded?: Record<string, unknown>
+  schema_version?: number
   created_by: string | null
   created_at: string | null
   updated_at: string | null
@@ -106,6 +193,33 @@ export interface RecordList {
   total: number
   limit: number
   offset: number
+  next_cursor?: string | null
+}
+
+export interface BoardColumn {
+  value: unknown
+  label: string | null
+  color: string | null
+  count: number
+  items: RecordItem[]
+  next_cursor: string | null
+}
+
+export interface BoardField {
+  key: string
+  label: string
+  type: string
+  config: Record<string, unknown>
+  ui_schema?: UiSchema | null
+}
+
+export interface BoardResponse {
+  collection: string
+  group_by: string
+  field: BoardField
+  columns: BoardColumn[]
+  total: number
+  limit: number
 }
 
 export interface ListResponse<T> {
@@ -124,6 +238,7 @@ export interface User {
   id: number
   email: string
   display_name: string | null
+  locale?: string | null
   is_superadmin: boolean
   is_active: boolean
   created_at: string | null
@@ -137,6 +252,7 @@ export interface CurrentActor {
   user_id: number | null
   email: string | null
   display_name: string | null
+  locale?: string | null
 }
 
 export interface LoginResponse {
@@ -162,6 +278,7 @@ export interface Draft {
   operations: DraftOperation[]
   raw_text: string | null
   base_version: number | null
+  base_versions?: Record<string, number> | null
   collection_id: number | null
   idempotency_key: string | null
   errors: DraftErrorEntry[]
@@ -323,8 +440,17 @@ export interface RecordQuery {
   filter?: string[]
   q?: string
   sort?: string
+  cursor?: string
   limit?: number
   offset?: number
+  trash?: boolean
+  include?: string[]
+  expand?: string[]
+}
+
+export interface BoardQuery extends RecordQuery {
+  group_by: string
+  column?: string
 }
 
 export interface AuditQuery {

@@ -1,18 +1,8 @@
-export function formatDateTime(value: string | null | undefined): string {
-  if (!value) {
-    return '—'
-  }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-  return date.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+import { formatDateTime as formatLocalizedDateTime } from '@/i18n/format'
+import type { Locale } from '@/i18n/locale'
+
+export function formatDateTime(value: string | null | undefined, locale?: Locale): string {
+  return formatLocalizedDateTime(value, locale)
 }
 
 export function formatValue(value: unknown): string {

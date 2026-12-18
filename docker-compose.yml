@@ -1,0 +1,137 @@
+services:
+  migrate:
+    build:
+      context: .
+      target: backend
+    command: ["alembic", "upgrade", "head"]
+    working_dir: /app/backend
+    environment: &backend-environment
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
+      CRM_SECRET_KEY: "${CRM_SECRET_KEY:?CRM_SECRET_KEY is required}"
+      CRM_SUPERADMIN_EMAIL: "${CRM_SUPERADMIN_EMAIL:?CRM_SUPERADMIN_EMAIL is required}"
+      CRM_SUPERADMIN_PASSWORD: "${CRM_SUPERADMIN_PASSWORD:?CRM_SUPERADMIN_PASSWORD is required}"
+      CRM_MCP_API_KEY: "${CRM_MCP_API_KEY:?CRM_MCP_API_KEY is required}"
+      CRM_AUTO_MODE: "${CRM_AUTO_MODE:-false}"
+      CRM_FIELD_MODULES_DIR: /app/field_modules
+      CRM_FIELD_MODULES_ALLOWLIST: "${CRM_FIELD_MODULES_ALLOWLIST:-/app/field_modules}"
+      CRM_TOKEN_TTL_SECONDS: "${CRM_TOKEN_TTL_SECONDS:-900}"
+      CRM_REFRESH_TOKEN_TTL_SECONDS: "${CRM_REFRESH_TOKEN_TTL_SECONDS:-2592000}"
+      CRM_PASSWORD_RESET_TTL_SECONDS: "${CRM_PASSWORD_RESET_TTL_SECONDS:-3600}"
+      CRM_PASSWORD_MIN_LENGTH: "${CRM_PASSWORD_MIN_LENGTH:-8}"
+      CRM_LOGIN_MAX_ATTEMPTS: "${CRM_LOGIN_MAX_ATTEMPTS:-5}"
+      CRM_LOGIN_LOCKOUT_SECONDS: "${CRM_LOGIN_LOCKOUT_SECONDS:-900}"
+      CRM_CORS_ORIGINS: "${CRM_CORS_ORIGINS:-}"
+      CRM_TRUSTED_PROXIES: "${CRM_TRUSTED_PROXIES:-}"
+      CRM_HSTS_ENABLED: "${CRM_HSTS_ENABLED:-false}"
+      CRM_MAX_BODY_BYTES: "${CRM_MAX_BODY_BYTES:-1048576}"
+      CRM_RATE_LIMIT_ENABLED: "${CRM_RATE_LIMIT_ENABLED:-true}"
+      CRM_RATE_LIMIT_WINDOW_SECONDS: "${CRM_RATE_LIMIT_WINDOW_SECONDS:-60}"
+      CRM_RATE_LIMIT_IP_REQUESTS: "${CRM_RATE_LIMIT_IP_REQUESTS:-600}"
+      CRM_RATE_LIMIT_SUBJECT_REQUESTS: "${CRM_RATE_LIMIT_SUBJECT_REQUESTS:-600}"
+      CRM_RATE_LIMIT_LOGIN_REQUESTS: "${CRM_RATE_LIMIT_LOGIN_REQUESTS:-30}"
+      CRM_RATE_LIMIT_RESET_REQUESTS: "${CRM_RATE_LIMIT_RESET_REQUESTS:-20}"
+      CRM_ATTACHMENTS_DIR: /attachments
+    restart: "no"
+    networks:
+      - dokploy-network
+
+  bootstrap:
+    build:
+      context: .
+      target: backend
+    command: ["crm", "init"]
+    working_dir: /app/backend
+    environment: *backend-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    networks:
+      - dokploy-network
+
+  api:
+    build:
+      context: .
+      target: backend
+    command: ["uvicorn", "crm_core.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    working_dir: /app/backend
+    environment:
+      <<: *backend-environment
+      CRM_BACKUP_DIR: /backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      bootstrap:
+        condition: service_completed_successfully
+    expose:
+      - "8000"
+    volumes:
+      - crm_data:/data
+      - crm_backups:/backups
+      - crm_attachments:/attachments
+    restart: unless-stopped
+    networks:
+      - dokploy-network
+
+  mcp:
+    build:
+      context: .
+      target: mcp
+    command: ["crm-mcp", "serve"]
+    working_dir: /app/mcp_server
+    environment:
+      CRM_MCP_API_KEY: "${CRM_MCP_API_KEY:?CRM_MCP_API_KEY is required}"
+      CRM_CORE_URL: http://api:8000
+      CRM_MCP_HOST: 0.0.0.0
+      CRM_MCP_PORT: "8765"
+      CRM_SKILL_DIST_DIR: /data/skill
+      CRM_SKILL_AUTOBUILD: "${CRM_SKILL_AUTOBUILD:-1}"
+      CRM_TENANT: "${CRM_TENANT:-}"
+    depends_on:
+      api:
+        condition: service_started
+      bootstrap:
+        condition: service_completed_successfully
+    expose:
+      - "8765"
+    volumes:
+      - crm_data:/data
+    restart: unless-stopped
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.crm-mcp.rule: "Host(`${CRM_MCP_DOMAIN:?CRM_MCP_DOMAIN is required}`)"
+      traefik.http.routers.crm-mcp.entrypoints: websecure
+      traefik.http.routers.crm-mcp.tls.certresolver: letsencrypt
+      traefik.http.services.crm-mcp.loadbalancer.server.port: "8765"
+    networks:
+      - dokploy-network
+
+  web:
+    build:
+      context: .
+      target: web
+    depends_on:
+      api:
+        condition: service_started
+    expose:
+      - "80"
+    restart: unless-stopped
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.crm-web.rule: "Host(`${CRM_DOMAIN:?CRM_DOMAIN is required}`)"
+      traefik.http.routers.crm-web.entrypoints: websecure
+      traefik.http.routers.crm-web.tls.certresolver: letsencrypt
+      traefik.http.services.crm-web.loadbalancer.server.port: "80"
+    networks:
+      - dokploy-network
+
+volumes:
+  crm_data:
+  crm_backups:
+  crm_attachments:
+
+networks:
+  dokploy-network:
+    external: true

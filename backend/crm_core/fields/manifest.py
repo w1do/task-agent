@@ -1,8 +1,6 @@
-"""Pydantic model of a field module ``manifest.json``."""
-
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -10,11 +8,35 @@ from . import semver
 
 _NAME_PATTERN = r"^[a-z][a-z0-9_]*$"
 _HANDLER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+class UiSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    widget: Literal[
+        "text",
+        "textarea",
+        "number",
+        "money",
+        "date",
+        "datetime",
+        "select",
+        "multiselect",
+        "checkbox",
+        "phone",
+        "email",
+        "url",
+        "status",
+        "ref",
+        "ref_many",
+        "readonly",
+        "color",
+        "json",
+    ]
+    props: dict[str, Any] = Field(default_factory=dict)
+    list_cell: str | dict[str, Any] | None = None
+    filter: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class ModuleMigration(BaseModel):
-    """Declared value migration handled by a function in ``module.py``."""
-
     model_config = ConfigDict(extra="forbid")
 
     handler: str = Field(pattern=_HANDLER_PATTERN)
@@ -42,6 +64,7 @@ class ModuleManifest(BaseModel):
     input_component: str = Field(min_length=1, max_length=200)
     config_schema: dict[str, Any] = Field(default_factory=dict)
     value_schema: dict[str, Any] = Field(default_factory=dict)
+    ui_schema: UiSchema | None = None
     migrations: list[ModuleMigration] = Field(default_factory=list)
 
     @field_validator("version")

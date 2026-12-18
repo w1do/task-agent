@@ -1,38 +1,43 @@
-"""Tools for views, menu, navigation and breadcrumbs."""
-
 from __future__ import annotations
 
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from ..core_client import CoreClient
 from ..errors import raise_tool_error
+from ..service.base import CrmService
 from .common import compact, create_draft_flow
 
 
-def register(mcp: FastMCP, client: CoreClient) -> None:
-    @mcp.tool()
+def register(mcp: FastMCP, service: CrmService) -> None:
+    @mcp.tool(
+        description="""Заменить описание представления коллекции (например, {"kind": "table"}).""",
+    )
     async def set_view(
         slug: str,
         view: dict[str, Any],
         idempotency_key: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Заменить описание представления коллекции (например, {"kind": "table"})."""
         return await create_draft_flow(
-            client,
+            service,
             operations=[{"op": "set_view", "slug": slug, "view": view}],
             idempotency_key=idempotency_key,
             note=note,
         )
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Меню, разделы и хлебные крошки, собранные ядром из метаданных.""",
+    )
     async def get_navigation() -> dict[str, Any]:
-        """Меню, разделы и хлебные крошки, собранные ядром из метаданных."""
-        return await client.request("GET", "/api/navigation")
+        return await service.get_navigation()
 
-    @mcp.tool()
+    @mcp.tool(
+        description=(
+            'Создать или обновить пункт левого меню и привязать его к коллекции (черновик + '
+            'превью).'
+        ),
+    )
     async def upsert_menu_item(
         label: str,
         collection: str | None = None,
@@ -43,7 +48,6 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
         idempotency_key: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Создать или обновить пункт левого меню и привязать его к коллекции (черновик + превью)."""
         operation = compact(
             op="upsert_menu_item",
             label=label,
@@ -54,20 +58,21 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             id=menu_item_id,
         )
         return await create_draft_flow(
-            client,
+            service,
             operations=[operation],
             idempotency_key=idempotency_key,
             note=note,
         )
 
-    @mcp.tool()
+    @mcp.tool(
+        description="""Удалить пункт меню (вместе с дочерними) по подписи или идентификатору.""",
+    )
     async def delete_menu_item(
         label: str | None = None,
         menu_item_id: int | None = None,
         idempotency_key: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Удалить пункт меню (вместе с дочерними) по подписи или идентификатору."""
         if label is None and menu_item_id is None:
             raise_tool_error(
                 "VALIDATION_ERROR",
@@ -76,7 +81,7 @@ def register(mcp: FastMCP, client: CoreClient) -> None:
             )
         operation = compact(op="delete_menu_item", label=label, id=menu_item_id)
         return await create_draft_flow(
-            client,
+            service,
             operations=[operation],
             idempotency_key=idempotency_key,
             note=note,

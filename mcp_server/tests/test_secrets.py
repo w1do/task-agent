@@ -1,5 +1,3 @@
-"""The agent key must never leak into logs, settings or responses."""
-
 from __future__ import annotations
 
 import logging
